@@ -109,6 +109,14 @@ typedef enum {
     CFG_ID_TEXT_SOURCE_NAME_013 = 413,
     CFG_ID_TEXT_SOURCE_NAME_014 = 414,
     CFG_ID_TEXT_SOURCE_NAME_015 = 415,
+    CFG_ID_TEXT_SOURCE_NAME_016 = 416,  // Input RF 1
+    CFG_ID_TEXT_SOURCE_NAME_017 = 417,  // Input RF 2
+    CFG_ID_TEXT_SOURCE_NAME_018 = 418,  // Input RF 3
+    CFG_ID_TEXT_SOURCE_NAME_019 = 419,  // Input RF 4
+    CFG_ID_TEXT_SOURCE_NAME_020 = 420,  // Input RF 5
+    CFG_ID_TEXT_SOURCE_NAME_021 = 421,  // Input RF 6
+    CFG_ID_TEXT_SOURCE_NAME_022 = 422,  // Input RF 7
+    CFG_ID_TEXT_SOURCE_NAME_023 = 423,  // Input RF 8
 
     // max possible ID limited by _CFG_SIZE in storage.c memory layout (2048)
     CFG_ID_END         = 0xFFFF

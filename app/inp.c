@@ -18,6 +18,7 @@ static u32 _inp_direction; // 1 == active LOW
 static u32 _inp_state;
 static u32 _inp_check_needed;
 static u32 _inp_bypass;
+static u32 _inp_rf_state; // last state reported by the RF receiver
 
 static os_timer_t _now;
 
@@ -66,6 +67,18 @@ static bool _inp_lo_level_active(u8 pin_id)
         if (shock_detected())
             return (true);
         break;
+
+    case INP_RF1:
+    case INP_RF2:
+    case INP_RF3:
+    case INP_RF4:
+    case INP_RF5:
+    case INP_RF6:
+    case INP_RF7:
+    case INP_RF8:
+        if (_inp_rf_state & (1<<pin_id))
+            return (true);
+        break;
     }
     return (false);
 }
@@ -84,6 +97,14 @@ static bool _inp_power_needed(u8 pin_id)
     case INP_SHOCK: // shock detector does not need main power
     case INP_INP2:  // expansion inputs must work regardless of main voltage
     case INP_INP3:
+    case INP_RF1:   // RF receiver is powered from the unit, not from the
+    case INP_RF2:   // monitored supply
+    case INP_RF3:
+    case INP_RF4:
+    case INP_RF5:
+    case INP_RF6:
+    case INP_RF7:
+    case INP_RF8:
         return (false);
     default:
         return (true);
@@ -144,6 +165,7 @@ bool inp_init(void)
 
     _inp_state = 0;
     _inp_bypass = 0;
+    _inp_rf_state = 0;
 
     // align state to default (inactive)
     for (i=0; i<INP_SIZE; i++)
@@ -170,6 +192,14 @@ const ascii *inp_name(int pin)
     case INP_INP2:       return ("INP2");
     case INP_INP3:       return ("INP3");
     case INP_SHOCK:      return ("SHOCK");
+    case INP_RF1:        return ("RF1");
+    case INP_RF2:        return ("RF2");
+    case INP_RF3:        return ("RF3");
+    case INP_RF4:        return ("RF4");
+    case INP_RF5:        return ("RF5");
+    case INP_RF6:        return ("RF6");
+    case INP_RF7:        return ("RF7");
+    case INP_RF8:        return ("RF8");
     case INP_NONE: return ("none");
     default:            return ("unknown");
     }
@@ -206,6 +236,25 @@ void inp_set_bypass(u8 inp, bool state)
 static bool _inp_is_bypass(int inp)
 {
     return ((_inp_bypass & (1<<inp)) ? true : false);
+}
+
+bool inp_rf_set(u8 rf, bool active)
+{   // state of a wireless periphery reported by the RF receiver;
+    // <rf> is the receiver's index 0 .. INP_RF_COUNT-1 (RF1 .. RF8).
+    // The change is filtered in inp_task() exactly like a physical pin.
+    u8 pin;
+
+    if (rf >= INP_RF_COUNT)
+        return (false);
+
+    pin = INP_RF1 + rf;
+
+    if (active)
+        _inp_rf_state |= (1<<pin);
+    else
+        _inp_rf_state &= ~(1<<pin);
+
+    return (true);
 }
 
 void inp_task(void)

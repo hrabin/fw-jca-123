@@ -1,5 +1,6 @@
 #include "common.h"
 #include "ble.h"
+#include "inp.h"
 #include "log.h"
 #include "gpio.h"
 
@@ -114,15 +115,14 @@ bool ble_init(tty_parse_callback_t callback)
     return (result);
 }
 
-static void _process_response(char *data, size_t len)
+static bool _process_response(char *data, size_t len)
 {   // here we parse only module related AT command responses
     // i.e. :
     // +VERSION=JDY-25M-V1.731
 
     if (data[0] != '+')
     {
-        LOG_INFO("BLE: %s", data);
-        return; // dont mind any response which does not begin with "+"
+        return (false); // dont mind any response which does not begin with "+"
     }
 
     data++; // skip the "+"
@@ -141,6 +141,61 @@ static void _process_response(char *data, size_t len)
     {
         LOG_INFO("BLE: %s", data);
     }
+    return (true);
+}
+
+static bool _process_input(char *data, size_t len)
+{   // RF receiver activity line
+    //
+    // DEV: <idx>,<state>,<inp>
+    //
+    // `idx` is the sensor's index, the number supported is 0 .. 7. 
+    // `state` is a bitfield: 0 all ok, `1` lost, `2` error, `4` tamper, `8` low battery, added together. 
+    // `inp` is the alarm input, `0` inactive or `1` active. Every sensor's
+    // line goes out when it changes and all of them again every 15 minutes, so a host
+    // that missed one catches up. The whole table is also re-sent when a sensor is
+    // learned or erased, since that renumbers the indices.
+    //
+    // Only `inp` is used for now, it feeds INP_RF1 .. INP_RF8 like a wired pin;
+    // `state` is only logged.
+
+    static const ascii INP_KEY[] = "DEV:";
+    unsigned int idx, state, inp;
+    char tail;
+
+    if (strncmp(data, INP_KEY, strlen(INP_KEY)) != 0)
+    {
+        return (false);
+    }
+
+    if (sscanf(data + strlen(INP_KEY), "%u,%u,%u%c", &idx, &state, &inp, &tail) != 3)
+    {
+        LOG_INFO("RF: bad line \"%s\"", data);
+        return (true); // consumed, must not reach the command parser
+    }
+
+    if (idx >= INP_RF_COUNT)
+    {
+        LOG_INFO("RF: no periphery %u", idx);
+        return (true);
+    }
+
+    if (inp > 1)
+    {   // documented values are 0 (inactive) and 1 (active)
+        LOG_INFO("RF: bad line \"%s\"", data);
+        return (true);
+    }
+
+    if (state != 0)
+    {   // lost/error/tamper/low battery, not handled yet
+        LOG_INFO("RF%u: state %u", idx + 1, state);
+    }
+
+    LOG_DEBUG("RF%u: %s", idx + 1, (inp != 0) ? "active" : "inactive");
+
+    inp_rf_set((u8)idx, (inp != 0));
+
+    return (true);
 }
 
 bool ble_connected(void)
@@ -207,10 +262,16 @@ void ble_task(void)
         {
             if (_rx_len>0)
             {
-                _process_response(_rx_buf, _rx_len);
-
-                if (_rx_callback != NULL)
+                if (_process_response(_rx_buf, _rx_len))
+                {   // response consumed as AT command response
+                }
+                else if (_process_input(_rx_buf, _rx_len))
+                {   // response consumed as input activity
+                }
+                else if (_rx_callback != NULL)
                 {
+                    LOG_INFO("BLE: %s", _rx_buf);
+
                     if (_connected)
                         _rx_callback(_rx_buf);
                 }
