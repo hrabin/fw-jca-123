@@ -41,7 +41,10 @@ static u32 _siren_beep_time = 0;
 #define _SIREN_BEEP_TIME_DEF  5 // [ms]
 #define _SIREN_BEEP_TIME_MAX 50 // [ms]
 
-static access_t _ble_access = {ACCESS_NONE};
+static access_t _ble_access = {
+    .auth = ACCESS_NONE,
+    .channel = EVENT_CHANNEL_BLE
+};
 
 static void _siren_beep(void)
 {   // signalization beep

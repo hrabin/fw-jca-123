@@ -8,10 +8,10 @@
 LOG_DEF("SECTION");
 
 
-static void _event(section_t *s, event_id_e event, event_source_e source)
+static void _event(section_t *s, event_id_e event, event_source_e source, event_channel_e channel)
 {
     // TODO: for multiple section support update using s->setup.num
-    event_create(event, source);
+    event_create_ext(event, source, channel, NULL);
 }
 
 static void _set_timer(section_t *s, u32 tm)
@@ -29,7 +29,7 @@ static void _flag_clr(section_t *s, u32 flag)
     s->data.flags &= ~flag;
 }
 
-static bool _set_state(section_t *s, section_state_t st, event_source_e source)
+static bool _set_state(section_t *s, section_state_t st, event_source_e source, event_channel_e channel)
 {
     section_data_t *d = &(s->data);
 
@@ -41,7 +41,7 @@ static bool _set_state(section_t *s, section_state_t st, event_source_e source)
     case SECTION_ST_UNSET:
         _flag_clr(s, SECTION_FLAG_TM_IN | SECTION_FLAG_ALARM);
         d->timer = 0;
-        _event(s, EVENT_ID_UNSET, source);
+        _event(s, EVENT_ID_UNSET, source, channel);
         break;
 
     // case SECTION_ST_SET_PART: // TODO
@@ -49,7 +49,7 @@ static bool _set_state(section_t *s, section_state_t st, event_source_e source)
         _set_timer(s, s->setup.tm_out);
         _flag_set(s, SECTION_FLAG_TM_OUT);
         _flag_clr(s, SECTION_FLAG_ALARM);
-        _event(s, EVENT_ID_SET, source);
+        _event(s, EVENT_ID_SET, source, channel);
         break;
 
     default:
@@ -64,7 +64,7 @@ static void _instant_alarm(section_t *s, system_input_t *inp)
 {
     LOG_INFO("ALARM");
     _flag_set(s, SECTION_FLAG_ALARM);
-    _event(s, EVENT_ID_ALARM, system_input_source(inp->nr));
+    _event(s, EVENT_ID_ALARM, system_input_source(inp->nr), system_input_channel(inp->nr));
 }
 
 static void _delay_alarm(section_t *s, system_input_t *inp)
@@ -150,12 +150,12 @@ void section_signal(section_t *s, system_input_t *inp, alarm_reaction_e signal)
 
 bool section_set(section_t *s, access_t *access)
 {
-    return (_set_state(s, SECTION_ST_SET, access->source));
+    return (_set_state(s, SECTION_ST_SET, access->source, access->channel));
 }
 
 bool section_unset(section_t *s, access_t *access)
 {
-    return (_set_state(s, SECTION_ST_UNSET, access->source));
+    return (_set_state(s, SECTION_ST_UNSET, access->source, access->channel));
 }
 
 void section_task(section_t *s)

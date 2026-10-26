@@ -20,7 +20,7 @@ typedef struct {
     access_auth_t auth;
     os_timer_t time;
     event_source_e source;
-    event_source_e channel;
+    event_channel_e channel; // how this session reached the unit
 } access_t;
 
 #endif // ! ACCESS_H

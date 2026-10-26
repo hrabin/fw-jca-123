@@ -39,11 +39,12 @@ bool event_memory_init(void)
     u32 ptr_max = 0;
 
     static_assert(_EVENT_MEM_SIZE >= sizeof(event_t), "_EVENT_MEM_SIZE mismatch");
+    static_assert(sizeof(event_t) == EVENT_RECORD_SIZE, "event_t layout changed - see EVENT_RECORD_VERSION");
     static_assert((STORAGE_EVENT_MEM_SPACE % _EVENT_MEM_SIZE) == 0, "STORAGE_EVENT_MEM_SPACE mismatch");
 
     for (u32 i=0; i<(STORAGE_EVENT_MEM_SPACE - _EVENT_MEM_SIZE); i += _EVENT_MEM_SIZE)
     {
-        if (! storage_read_event((u8 *)&e, i, sizeof(event_t)))
+        if (! storage_read_event((u8 *)&e, i, EVENT_RECORD_SIZE))
         {
             LOG_ERROR("read %u failed", i);
             return (false);
@@ -76,7 +77,7 @@ bool event_memory_store(event_t *event)
     OS_ASSERT(ptr <= (STORAGE_EVENT_MEM_SPACE - _EVENT_MEM_SIZE),"ptr mismatch");
     _EM_DEBUG("wr ptr=%u", _event_memory_ptr);
 
-    return (storage_write_event(ptr, (u8 *)event, sizeof(event_t)));
+    return (storage_write_event(ptr, (u8 *)event, EVENT_RECORD_SIZE));
 }
 
 bool event_memory_read(event_t *event, size_t back_index)
@@ -90,7 +91,7 @@ bool event_memory_read(event_t *event, size_t back_index)
         if (back_index == 0)
         {
             _EM_DEBUG("rd ptr=%u", ptr);
-            if (storage_read_event((u8 *)event, ptr, sizeof(event_t)))
+            if (storage_read_event((u8 *)event, ptr, EVENT_RECORD_SIZE))
             {
                 return (event_valid(event));
             }

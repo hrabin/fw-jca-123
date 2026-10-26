@@ -186,6 +186,7 @@ static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
     memset(&access, 0, sizeof(access));
     access.auth = ACCESS_USER;
     access.source = (event_source_e)(EVENT_SOURCE_USER1 + fob);
+    access.channel = EVENT_CHANNEL_RF; // a wireless remote control
 
     if (inp == _FOB_INP_SET)
     {

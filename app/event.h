@@ -66,6 +66,9 @@ enum {
     EVENT_CHANNEL_SMS,
     EVENT_CHANNEL_CALL,
     EVENT_CHANNEL_DATA,
+    EVENT_CHANNEL_UART,    // local console
+    EVENT_CHANNEL_BLE,     // BLE command channel
+    EVENT_CHANNEL_UNKNOWN, // record stored before the channel was tracked
 
     EVENT_CHANNEL_SIZE
 };
@@ -89,17 +92,34 @@ typedef u8 event_prio_e;
 
 typedef u32 event_cnt_t;
 
+// Event memory record format. The fields up to `source` are the original layout;
+// `channel` and the two trailing markers were appended. A record is only trusted
+// to carry a channel when both markers match — anything else (a slot written by
+// older firmware, or a slot whose bytes were never ours) is reported as
+// EVENT_CHANNEL_UNKNOWN instead of passing a random byte off as a channel.
+#define EVENT_RECORD_VERSION 1
+#define EVENT_RECORD_MAGIC   0x5AA5
+
+// Size of one record in event memory. The slot is 64 B; keep the record inside
+// it and keep the value explicit, so the stored format does not silently follow
+// sizeof(event_t) around.
+#define EVENT_RECORD_SIZE    (16)
+
 typedef struct
 {
     event_cnt_t cnt;
     rtc_t time;
     event_id_e id;
     event_source_e source;
+    event_channel_e channel; // communication channel the event came through
+    u8 version;              // EVENT_RECORD_VERSION
+    u16 magic;               // EVENT_RECORD_MAGIC
 } event_t;
 
 bool event_init(void);
 void event_set_cnt(event_cnt_t cnt);
 bool event_valid(event_t *e);
+const ascii *event_channel_name(event_channel_e ch);
 bool event_create_ext (event_id_e e, event_source_e s, event_channel_e ch, rtc_t *event_time);
 bool event_create (event_id_e e, event_source_e s);
 void event_task(void);

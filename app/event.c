@@ -82,6 +82,26 @@ static const event_source_setup_t EVENT_SOURCE_SETUP[] = {
     {EVENT_SOURCE_RF8, CFG_ID_TEXT_SOURCE_NAME_023},
 };
 
+static const ascii *const _CHANNEL_NAME[EVENT_CHANNEL_SIZE] = {
+    [EVENT_CHANNEL_UNIT]    = "unit",
+    [EVENT_CHANNEL_IO]      = "io",
+    [EVENT_CHANNEL_RF]      = "rf",
+    [EVENT_CHANNEL_SMS]     = "sms",
+    [EVENT_CHANNEL_CALL]    = "call",
+    [EVENT_CHANNEL_DATA]    = "data",
+    [EVENT_CHANNEL_UART]    = "uart",
+    [EVENT_CHANNEL_BLE]     = "ble",
+    [EVENT_CHANNEL_UNKNOWN] = "unknown",
+};
+
+const ascii *event_channel_name(event_channel_e ch)
+{
+    if (ch >= EVENT_CHANNEL_SIZE)
+        ch = EVENT_CHANNEL_UNKNOWN;
+
+    return (_CHANNEL_NAME[ch]);
+}
+
 static const ascii *_event_name(event_id_e id)
 {
     static ascii cfg[CFG_ITEM_SIZE];
@@ -135,6 +155,16 @@ bool event_valid(event_t *e)
     {
         return (false);
     }
+
+    if (e->channel >= EVENT_CHANNEL_SIZE)
+    {   // byte is not a channel; keep the record, drop the byte
+        e->channel = EVENT_CHANNEL_UNKNOWN;
+    }
+    else if ((e->version != EVENT_RECORD_VERSION) || (e->magic != EVENT_RECORD_MAGIC))
+    {   // record predates the channel field (or was not written by this format):
+        // its trailing bytes mean nothing, so the channel is unknown.
+        e->channel = EVENT_CHANNEL_UNKNOWN;
+    }
     return (true);
 }
 
@@ -161,10 +191,13 @@ bool event_create_ext (event_id_e e, event_source_e s, event_channel_e ch, rtc_t
     {
         memcpy(&event->time, event_time, sizeof(event->time));
     }
-    LOG_DEBUG("E=%d, S=%d", e, s);
-    event->cnt    = ++_event_cnt;
-    event->id     = e;
-    event->source = s;
+    LOG_DEBUG("E=%d, S=%d, C=%d", e, s, ch);
+    event->cnt     = ++_event_cnt;
+    event->id      = e;
+    event->source  = s;
+    event->channel = ch;
+    event->version = EVENT_RECORD_VERSION;
+    event->magic   = EVENT_RECORD_MAGIC;
     _buf_wr_ptr = ptr; // atomic pointer update
     return (true);
 }
@@ -241,7 +274,8 @@ void event_task(void)
 
         }
 
-        LOG_INFO("%d (B%d): %s, %s", e->cnt, _buf_rd_ptr, _event_name(e->id), _source_name(e->source));
+        LOG_INFO("%d (B%d): %s, %s, %s", e->cnt, _buf_rd_ptr, _event_name(e->id),
+                 _source_name(e->source), event_channel_name(e->channel));
         system_event(e->id);
 
         if (++ptr == _EVENT_BUF_SIZE)

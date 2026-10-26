@@ -45,7 +45,8 @@ static bool tasks_run = false;
 
 static access_t _uart_access = {
     .auth = ACCESS_SYSTEM,  // temporary acces from start
-    .source = EVENT_SOURCE_ADMIN
+    .source = EVENT_SOURCE_ADMIN,
+    .channel = EVENT_CHANNEL_UART
 };
 
 os_mutex_t spi1_mutex; // shared SPI mutex (FLASH / SHOCK)

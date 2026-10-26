@@ -166,7 +166,7 @@ void system_unset(access_t *access)
         bool after_alarm = false;
         if (alarm_state() == ALARM_ACTIVE)
         {
-            event_create(EVENT_ID_ALARM_CANCEL, access->source);
+            event_create_ext(EVENT_ID_ALARM_CANCEL, access->source, access->channel, NULL);
         }
         if (alarm_state() != ALARM_IDLE)
         {

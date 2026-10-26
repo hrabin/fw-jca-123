@@ -66,6 +66,14 @@ event_source_e system_input_source(system_input_id_t n)
     return (INP_SOURCE[n]);
 }
 
+event_channel_e system_input_channel(system_input_id_t n)
+{   // wireless peripheries arrive over the RF receiver, the rest are wired pins
+    if ((n >= INP_RF1) && (n < (INP_RF1 + INP_RF_COUNT)))
+        return (EVENT_CHANNEL_RF);
+
+    return (EVENT_CHANNEL_IO);
+}
+
 system_input_t *system_input_get(system_input_id_t n)
 {
     OS_ASSERT(n < SYSTEM_INP_COUNT, "inp_act");

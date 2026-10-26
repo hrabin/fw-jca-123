@@ -699,6 +699,7 @@ static void _append_mem(buf_t *result, size_t back_index, size_t num)
         {
             // buf_append_fmt(result, "(%d)", e.cnt);
             event_description(result, &e);
+            buf_append_fmt(result, " [%s]", event_channel_name(e.channel));
         }
         else
         {
@@ -1137,7 +1138,7 @@ size_t cmd_get_password_access(access_t *access, const ascii *text)
 bool cmd_sms_process (buf_t *result, ascii *sms_text, ascii *phone_num, u16 sms_len)
 {
     const ascii *ptext = sms_text;
-    access_t access = {ACCESS_NONE};
+    access_t access = { .auth = ACCESS_NONE, .channel = EVENT_CHANNEL_SMS };
 
     _skip_spaces(&ptext);
     ptext += cmd_get_password_access(&access, ptext);
