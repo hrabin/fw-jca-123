@@ -215,5 +215,9 @@ erase:
 	-st-flash erase
   
 #######################################
-# -include $(wildcard $(BUILD_DIR)/*.d)
+# Header dependencies: the objects in $(BUILD_DIR) are rebuilt when an included
+# header changes. Without this a stale object keeps the layout of an old struct
+# (event_memory.o once held a 12-byte event_t while event.o held 16, so a read
+# left event_t.channel as stack garbage).
+-include $(wildcard $(BUILD_DIR)/*.d)
 
