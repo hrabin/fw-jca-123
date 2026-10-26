@@ -1,8 +1,10 @@
 #include "common.h"
+#include "access.h"
 #include "ble.h"
 #include "inp.h"
 #include "log.h"
 #include "gpio.h"
+#include "system.h"
 
 LOG_DEF("BLE");
 
@@ -144,20 +146,76 @@ static bool _process_response(char *data, size_t len)
     return (true);
 }
 
+// ---- RF key fobs ----
+//
+// Four remote controls ("key fobs") are reported outside the periphery range,
+// at index 16 .. 19 (8 .. 15 are skipped by the receiver). They use the same
+// line format, but for a fob `inp` is a command instead of an input level:
+// 20 = unset, 21 = set. Each fob is reported under its own event source
+// (EVENT_SOURCE_USER1 .. EVENT_SOURCE_USER4) so the event log and the CMS report
+// carry its configurable "User N" name and SIA zone.
+
+#define _FOB_IDX_FIRST 16
+#define _FOB_COUNT     4
+#define _FOB_INP_UNSET 20
+#define _FOB_INP_SET   21
+
+static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
+{
+    access_t access;
+    unsigned int fob;
+
+    if ((idx < _FOB_IDX_FIRST) || (idx >= (_FOB_IDX_FIRST + _FOB_COUNT)))
+    {
+        return (false);
+    }
+
+    fob = idx - _FOB_IDX_FIRST;
+
+    if (state != 0)
+    {   // lost/error/tamper/low battery of the controller itself
+        LOG_INFO("FOB%u: state %u", fob + 1, state);
+    }
+
+    if ((inp != _FOB_INP_SET) && (inp != _FOB_INP_UNSET))
+    {
+        LOG_INFO("FOB%u: unknown command %u", fob + 1, inp);
+        return (true);
+    }
+
+    memset(&access, 0, sizeof(access));
+    access.auth = ACCESS_USER;
+    access.source = (event_source_e)(EVENT_SOURCE_USER1 + fob);
+
+    if (inp == _FOB_INP_SET)
+    {
+        LOG_INFO("FOB%u: set", fob + 1);
+        system_set(&access);
+    }
+    else
+    {
+        LOG_INFO("FOB%u: unset", fob + 1);
+        system_unset(&access);
+    }
+
+    return (true);
+}
+
 static bool _process_input(char *data, size_t len)
 {   // RF receiver activity line
     //
     // DEV: <idx>,<state>,<inp>
     //
-    // `idx` is the sensor's index, the number supported is 0 .. 7. 
+    // `idx` is the sensor's index, the number supported is 0 .. 7 for
+    // peripheries and 16 .. 19 for key fobs (see _process_fob()).
     // `state` is a bitfield: 0 all ok, `1` lost, `2` error, `4` tamper, `8` low battery, added together. 
-    // `inp` is the alarm input, `0` inactive or `1` active. Every sensor's
-    // line goes out when it changes and all of them again every 15 minutes, so a host
-    // that missed one catches up. The whole table is also re-sent when a sensor is
-    // learned or erased, since that renumbers the indices.
+    // `inp` is the alarm input, `0` inactive or `1` active (a command for a fob).
+    // Every sensor's line goes out when it changes and all of them again every
+    // 15 minutes, so a host that missed one catches up. The whole table is also
+    // re-sent when a sensor is learned or erased, since that renumbers the indices.
     //
-    // Only `inp` is used for now, it feeds INP_RF1 .. INP_RF8 like a wired pin;
-    // `state` is only logged.
+    // For a periphery only `inp` is used for now, it feeds INP_RF1 .. INP_RF8
+    // like a wired pin; `state` is only logged.
 
     static const ascii INP_KEY[] = "DEV:";
     unsigned int idx, state, inp;
@@ -172,6 +230,11 @@ static bool _process_input(char *data, size_t len)
     {
         LOG_INFO("RF: bad line \"%s\"", data);
         return (true); // consumed, must not reach the command parser
+    }
+
+    if (_process_fob(idx, state, inp))
+    {   // key fob remote control
+        return (true);
     }
 
     if (idx >= INP_RF_COUNT)
