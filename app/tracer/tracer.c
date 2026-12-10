@@ -99,7 +99,6 @@ static bool tracer_stop_rq=false;
 
 static os_timer_t tracer_stop_tmr = 0;    // timer for tracking end delay
 static os_timer_t comm_sleep_tmr = 0;
-static bool tracer_start_pending = false; // KEY start waiting for the DNS lookup
 static os_timer_t track_last_fix_tmr = 0; // time of last valid GPS point
 
 static bool tracer_packet_ack = false;
@@ -252,18 +251,21 @@ static void _param_load(const ascii *value)
         LOG_WARNING("tracer param: unexpected \"%s\"", s);
 }
 
-// Read the configured "<host|ip>:<port>" and resolve it.  The DNS lookup talks
-// to the modem, so this must only run in task_app_comm: tracer_reinit() via
-// _reinit_task(), or the retry in tracer_comm_process().
+// Read the configured "<host|ip>:<port>" and resolve it. 
 static bool _tracer_resolve_server (void)
 {
     ascii cfg[CFG_ITEM_SIZE];
     buf_t buf;
 
     buf_init(&buf, cfg, sizeof(cfg));
-
+    
+    server_ip = 0;
+    server_port = 0;
+    
     if (cfg_read(&buf, CFG_ID_TRACER_ADDR, ACCESS_SYSTEM))
+    {
         net_get_target_ip (&server_ip, &server_port, cfg);
+    }
 
     return (server_ip != 0);
 }
@@ -358,19 +360,9 @@ static bool _tracer_start_now (void)
 
     if (! tracer_server_setup_ok())
     {
-        if ((server_ip == 0) && (server_port != 0))
-        {   // a configured name whose DNS lookup has not run yet; the comm
-            // task resolves it and tracer_task() retries the start
-            tracer_start_pending = true;
-            _LOG_DEBUGL("start pending, server unresolved");
-        }
-        else
-        {
-            LOG_ERROR ("bad setup");
-        }
+        LOG_ERROR ("bad setup");
         return (false);
     }
-    tracer_start_pending = false;
     gps_sleep_enable (false);
 
     track_last_fix_tmr = os_timer_get();
@@ -423,7 +415,6 @@ void tracer_key_start (void)
 
 void tracer_stop (void)
 {
-    tracer_start_pending = false;
     _tracer_stop_now();
     _external_start = false;
 }
@@ -443,10 +434,13 @@ bool tracer_test (void)
 
 bool tracer_server_setup_ok (void)
 {
-    if ((server_ip == 0) || (server_port == 0))
-        return (false);
     if (tracer_unit_id() == 0)
+        return (false); // switched off
+                        //
+    if (server_port == 0)
         return (false);
+    // NOTE: server_ip may be zero in case DNS resolv pending
+
     return (true);
 }
 
@@ -465,7 +459,7 @@ bool tracer_wait_for_driver_id (void)
 bool wait_for_ack (void)
 {
     #define  TMOUT_MAX  5*OS_TIMER_SECOND
-    #define  TMOUT_MIN  200*OS_TIMER_MS
+    #define  TMOUT_MIN  500*OS_TIMER_MS
 
     static u32 tmout = TMOUT_MAX / 2;
 
@@ -521,21 +515,9 @@ void tracer_comm_process (void)
 
     if (! tracer_server_setup_ok())
     {
-        // A configured "<host>:<port>" whose DNS lookup has not completed yet.
-        // The lookup needs the data connection, and nothing brings it up while
-        // there is no packet to send, so do it here (task_app_comm owns the
-        // modem).  Without this a hostname server would never resolve.
-        if ((server_ip == 0) && (server_port != 0))
-        {
-            if (net_connect())
-                _tracer_resolve_server();
-        }
-        if (! tracer_server_setup_ok())
-        {
-            _LOG_DEBUGL("setup not ok");
-            tracer_comm_sleep(60);
-            return;
-        }
+        _LOG_DEBUGL("setup not ok");
+        tracer_comm_sleep(60);
+        return;
     }
 
     if (proto->packet_ready())
@@ -558,13 +540,17 @@ void tracer_comm_process (void)
         {
             udp_packet_t packet;
 
-            if ((server_ip == 0) || (server_port == 0))
-            {
-                tracer_reinit();
-                tracer_comm_sleep(60);
-                proto->packet_done();
-                return;
+            if (server_ip == 0)
+            {   // DNS resolv pending, server_port already checked to be non zero
+                if (! _tracer_resolve_server())
+                {
+                    tracer_comm_sleep(60);
+                    _LOG_DEBUGL("T:resolv failed");
+                    // proto->packet_done();
+                    return;
+                }
             }
+
             packet.src_port    = server_port;
             packet.dst_port    = server_port;
             packet.dst_ip.addr = server_ip;
@@ -831,19 +817,6 @@ void tracer_task (void)
 {   // call aprox every 100ms
     os_timer_t now;
     tracer_shock_task();
-
-    if (tracer_start_pending)
-    {   // a KEY start was deferred until the server name resolved
-        if (tracer_server_setup_ok())
-        {
-            tracer_start_pending = false;
-            tracer_start();
-        }
-        else if (server_port == 0)
-        {   // target is no longer a valid "<host>:<port>"
-            tracer_start_pending = false;
-        }
-    }
 
     if (! tracer_is_active())
     {

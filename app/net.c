@@ -62,6 +62,12 @@ bool net_get_target_ip (u32 *ip, u16 *port, const ascii *url)
         ip_addr_t addr;
 
         addr.addr = 0;
+        
+        if (! modem_main_data_up())
+        {
+            LOG_ERROR("DNS failed, data off");
+            return (false);
+        }
         if (modem_main_dns_resolve (host, &addr) && (addr.addr != 0))
         {
             *ip = addr.addr;
