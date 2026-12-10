@@ -350,7 +350,6 @@ static bool _cmd_auth(buf_t *result, const cmd_t *cmd, access_t *access)
 {
     buf_append_str(result, cmd->text);
     buf_append_fmt(result, ": %s", _cmd_auth_string(access->auth));
-    cmd_main_ver(result);
 
     cmd_nl(result);
     return (true);
@@ -365,6 +364,9 @@ static bool _cmd_auth_set(buf_t *result, const struct _cmd_t *cmd,  const char *
 
     if (cmd_get_password_access(access, tmp) == 0)
         return (false);
+
+    buf_append_str(result, cmd->text);
+    buf_append_fmt(result, ": %s", _cmd_auth_string(access->auth));
 
     return (true);
 }

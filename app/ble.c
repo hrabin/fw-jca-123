@@ -157,8 +157,11 @@ static bool _process_response(char *data, size_t len)
 
 #define _FOB_IDX_FIRST 16
 #define _FOB_COUNT     4
-#define _FOB_INP_UNSET 20
-#define _FOB_INP_SET   21
+
+#define _RF_INP_IDLE   0
+#define _RF_INP_ACTIVE 1
+#define _RF_INP_UNSET 20
+#define _RF_INP_SET   21
 
 static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
 {
@@ -177,7 +180,13 @@ static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
         LOG_INFO("FOB%u: state %u", fob + 1, state);
     }
 
-    if ((inp != _FOB_INP_SET) && (inp != _FOB_INP_UNSET))
+    if (inp == 0)
+    {
+        LOG_INFO("FOB%u: state", fob + 1);
+        return (true);
+    }
+
+    if ((inp != _RF_INP_SET) && (inp != _RF_INP_UNSET))
     {
         LOG_INFO("FOB%u: unknown command %u", fob + 1, inp);
         return (true);
@@ -188,7 +197,7 @@ static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
     access.source = (event_source_e)(EVENT_SOURCE_USER1 + fob);
     access.channel = EVENT_CHANNEL_RF; // a wireless remote control
 
-    if (inp == _FOB_INP_SET)
+    if (inp == _RF_INP_SET)
     {
         LOG_INFO("FOB%u: set", fob + 1);
         system_set(&access);
@@ -257,7 +266,7 @@ static bool _process_input(char *data, size_t len)
 
     LOG_DEBUG("RF%u: %s", idx + 1, (inp != 0) ? "active" : "inactive");
 
-    inp_rf_set((u8)idx, (inp != 0));
+    inp_rf_set((u8)idx, (inp != _RF_INP_IDLE));
 
     return (true);
 }
