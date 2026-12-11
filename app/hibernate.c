@@ -10,8 +10,10 @@
 LOG_DEF("HIB");
 
 // The hibernate state must survive the wake-up reset, so it is kept in the
-// backup domain word provided by the low power driver.
-#define _BKP_MAGIC  0x48494245UL // "HIBE"
+// backup domain words provided by the low power driver.
+#define _BKP_ACTIVE 0                 // magic while a cycle is running
+#define _BKP_TIMES  1                 // off in the high half, on in the low half
+#define _BKP_MAGIC  0x48494245UL      // "HIBE"
 
 #define _REPLY_GRACE      (10 * OS_TIMER_SECOND) // reply must leave first
 #define _MODEM_OFF_RETRY  (1 * OS_TIMER_SECOND)  // retry period of the modem off
@@ -20,17 +22,42 @@ static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
 static bool _rq_own = false;   // request was made by the last command
 
+static u16 _off_min = HIBERNATE_OFF_DEF; // sleep period
+static u16 _on_min  = HIBERNATE_ON_DEF;  // awake period
+
 static os_timer_t _rq_time = 0;
 static os_timer_t _on_deadline = 0;
 
+static bool _minutes_valid(u16 off_min, u16 on_min)
+{
+    return ((off_min >= HIBERNATE_OFF_MIN) && (off_min <= HIBERNATE_OFF_MAX)
+         && (on_min >= HIBERNATE_ON_MIN) && (on_min <= HIBERNATE_ON_MAX));
+}
+
 static void _state_save(bool active)
 {
-    lpm_backup_set(active ? _BKP_MAGIC : 0);
+    lpm_backup_set(_BKP_TIMES, ((u32)_off_min << 16) | _on_min);
+    lpm_backup_set(_BKP_ACTIVE, active ? _BKP_MAGIC : 0);
 }
 
 static bool _state_load(void)
 {
-    return (lpm_backup_get() == _BKP_MAGIC);
+    u32 times;
+
+    if (lpm_backup_get(_BKP_ACTIVE) != _BKP_MAGIC)
+        return (false);
+
+    times = lpm_backup_get(_BKP_TIMES);
+
+    if (! _minutes_valid((u16)(times >> 16), (u16)(times & 0xFFFF)))
+    {   // backup content is not ours, start from the defaults
+        lpm_backup_set(_BKP_ACTIVE, 0);
+        return (false);
+    }
+
+    _off_min = (u16)(times >> 16);
+    _on_min  = (u16)(times & 0xFFFF);
+    return (true);
 }
 
 static bool _key_active(void)
@@ -97,8 +124,8 @@ bool hibernate_init(void)
 
     if (_active)
     {   // woken by the RTC: run the ON period, then sleep again
-        _on_deadline = os_timer_get() + HIBERNATE_ON_TIME * OS_TIMER_SECOND;
-        LOG_WARNING("resume, ON for %d s", HIBERNATE_ON_TIME);
+        _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
+        LOG_WARNING("resume, ON %d min, OFF %d min", _on_min, _off_min);
     }
     return (true);
 }
@@ -108,12 +135,27 @@ bool hibernate_resume(void)
     return (_active);
 }
 
-void hibernate_request(void)
-{
+bool hibernate_request(u16 off_min, u16 on_min)
+{   // 0 keeps the current value, any other value must be in range
+    if ((off_min != 0)
+     && ((off_min < HIBERNATE_OFF_MIN) || (off_min > HIBERNATE_OFF_MAX)))
+        return (false);
+
+    if ((on_min != 0)
+     && ((on_min < HIBERNATE_ON_MIN) || (on_min > HIBERNATE_ON_MAX)))
+        return (false);
+
+    if (off_min != 0)
+        _off_min = off_min;
+
+    if (on_min != 0)
+        _on_min = on_min;
+
     _rq = true;
     _rq_own = true;
     _rq_time = os_timer_get();
-    LOG_WARNING("requested");
+    LOG_WARNING("requested, ON %d min, OFF %d min", _on_min, _off_min);
+    return (true);
 }
 
 void hibernate_command(void)
@@ -145,8 +187,8 @@ void hibernate_task(void)
         _rq = false;
         _active = true;
         _state_save(true);
-        _on_deadline = now + HIBERNATE_ON_TIME * OS_TIMER_SECOND;
-        LOG_WARNING("start, ON for %d s", HIBERNATE_ON_TIME);
+        _on_deadline = now + _on_min * 60 * OS_TIMER_SECOND;
+        LOG_WARNING("start, ON %d min, OFF %d min", _on_min, _off_min);
     }
 
     if (! _active)
@@ -161,7 +203,7 @@ void hibernate_task(void)
     if (now < _on_deadline)
         return; // ON period still running
 
-    LOG_WARNING("OFF for %d s", HIBERNATE_OFF_TIME);
+    LOG_WARNING("OFF for %d min", _off_min);
 
     if (! _modem_off())
     {   // power the modem down first, try again in a moment
@@ -169,7 +211,7 @@ void hibernate_task(void)
         return;
     }
 
-    if (! lpm_wakeup_timer_set(HIBERNATE_OFF_TIME))
+    if (! lpm_wakeup_timer_set((u32)_off_min * 60))
     {   // no wakeup possible, do not power down
         LOG_ERROR("wakeup timer failed, stay ON");
 

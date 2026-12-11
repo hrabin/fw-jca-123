@@ -40,7 +40,7 @@ LOG_DEF("CMD");
     _CMD("CFG",       _cmd_cfg,       _cmd_cfg_set, 0, ACCESS_USER,    "CFG=<n>[,\"value\"]"), \
     _CMD("GPS",       _cmd_gps,       _cmd_gps_set, 0, ACCESS_USER,    "get GPS coordinates"), \
     _CMD("HELP",      _cmd_help,      NULL,         0, ACCESS_NONE,    "Show this help text"), \
-    _CMD("HIBERNATE", _cmd_hibernate, NULL,         0, ACCESS_ADMIN,   "enter low power mode"), \
+    _CMD("HIBERNATE", _cmd_hibernate, _cmd_hibernate_set, 0, ACCESS_ADMIN, "enter low power mode [=<off>,<on> min]"), \
     _CMD("IO",        _cmd_io,        NULL,         0, ACCESS_USER,    "get IO state"), \
     _CMD("LOCK",      _cmd_lock,      NULL,         0, ACCESS_USER,    "lock pulse"), \
     _CMD("MEM",       _cmd_mem,       _cmd_mem_set, 0, ACCESS_USER,    "Get event memory"), \
@@ -527,7 +527,36 @@ static bool _cmd_gps_set(buf_t *result, const struct _cmd_t *cmd,  const char **
 
 static bool _cmd_hibernate(buf_t *result, const cmd_t *cmd, access_t *access)
 {   // the unit goes to sleep after this reply is sent
-    hibernate_request();
+    hibernate_request(0, 0); // keep the current cycle
+    buf_append_fmt(result, "%s OK", cmd->text);
+    cmd_nl(result);
+    return (true);
+}
+
+static bool _cmd_hibernate_set(buf_t *result, const cmd_t *cmd, const char **pptext, access_t *access)
+{   // HIBERNATE=<minutes off>,<minutes on>
+    cmd_int_t off, on;
+
+    if (! cmd_fetch_num(&off, pptext)
+     || ! cmd_fetch_separator(pptext)
+     || ! cmd_fetch_num(&on, pptext))
+    {
+        return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+    }
+
+    if ((off < HIBERNATE_OFF_MIN) || (off > HIBERNATE_OFF_MAX)
+     || (on < HIBERNATE_ON_MIN) || (on > HIBERNATE_ON_MAX))
+    {   // out of range, the current cycle is kept
+        LOG_ERROR("range %d..%d,%d..%d min", HIBERNATE_OFF_MIN,
+            HIBERNATE_OFF_MAX, HIBERNATE_ON_MIN, HIBERNATE_ON_MAX);
+        return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+    }
+
+    if (! hibernate_request(off, on))
+    {
+        return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+    }
+
     buf_append_fmt(result, "%s OK", cmd->text);
     cmd_nl(result);
     return (true);

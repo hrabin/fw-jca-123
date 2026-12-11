@@ -112,7 +112,7 @@ DL: set debug level[,select]
 ECHO: get/set modem echo
 GPS: get GPS coordinates
 HELP: Show this help text
-HIBERNATE: enter low power mode
+HIBERNATE: enter low power mode [=<off>,<on> min]
 IO: get IO state
 LOCK: lock pulse
 UNLOCK: unlock pulse

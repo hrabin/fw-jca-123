@@ -3,26 +3,37 @@
 
 #include "type.h"
 
-// Low power "hibernate" mode: the unit stays awake for HIBERNATE_ON_TIME and
-// then sleeps for HIBERNATE_OFF_TIME, repeating. During the OFF period the CPU
-// is in Shutdown mode with every switchable peripheral powered down; only the
-// RTC wakeup timer brings it back (that is a reset, so the cycle is resumed
-// from the backup domain). Any valid command received while awake, or INP_KEY
+// Low power "hibernate" mode: the unit stays awake for the ON time and then
+// sleeps for the OFF time, repeating. During the OFF period the CPU is in
+// Shutdown mode with every switchable peripheral powered down; only the RTC
+// wakeup timer brings it back (that is a reset, so the cycle is resumed from
+// the backup domain). Any valid command received while awake, or INP_KEY
 // going active, ends the hibernation.
+//
+// Both periods are in minutes and may be changed by the command
+// HIBERNATE=<off>,<on>; the limits below are enforced there.
 
-#ifndef HIBERNATE_ON_TIME
-  #define HIBERNATE_ON_TIME   (10 * 60)     // [s] awake period
-#endif
-#ifndef HIBERNATE_OFF_TIME
-  #define HIBERNATE_OFF_TIME  (4 * 60 * 60) // [s] sleep period
+#define HIBERNATE_OFF_DEF   (4 * 60)        // [min]
+#define HIBERNATE_ON_DEF    (10)            // [min]
+
+#define HIBERNATE_OFF_MIN   10              // [min]
+#define HIBERNATE_OFF_MAX   (24 * 60)       // [min]
+#define HIBERNATE_ON_MIN    1               // [min]
+#define HIBERNATE_ON_MAX    60              // [min]
+
+// the OFF period is one RTC wakeup timer cycle, see lpm_wakeup_timer_set()
+#if ((HIBERNATE_OFF_MAX * 60) > 131072L) || ((HIBERNATE_OFF_MIN * 60) < 1)
+  #error "HIBERNATE_OFF range does not fit the RTC wakeup timer"
 #endif
 
 bool hibernate_init(void);
 void hibernate_task(void);
 bool hibernate_resume(void);   // true when the boot continues a hibernation
 
-// request to enter hibernate mode after the current command reply is sent
-void hibernate_request(void);
+// Request to enter hibernate mode after the current command reply is sent.
+// The periods are in minutes; 0 keeps the current value. Returns false when a
+// period is outside the limits above.
+bool hibernate_request(u16 off_min, u16 on_min);
 
 // call for every successfully processed command: ends an active hibernation
 void hibernate_command(void);
