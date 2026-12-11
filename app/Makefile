@@ -55,6 +55,7 @@ C_SOURCES +=  \
   $(DIR_ROOT)/server.c \
   $(DIR_ROOT)/sms_processing.c \
   $(DIR_ROOT)/storage.c \
+  $(DIR_ROOT)/switch.c \
   $(DIR_ROOT)/system.c \
   $(DIR_ROOT)/system_input.c \
   $(DIR_ROOT)/text.c \

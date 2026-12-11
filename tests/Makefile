@@ -40,10 +40,11 @@ SRC_UNDER_TEST = ../lib/nmea/nmea.c \
                  ../modem/modem_bg95.c \
                  ../modem/multi_sms.c \
                  ../net/udp.c \
-                 ../net/net_target.c
+                 ../net/net_target.c \
+                 ../app/switch.c
 
 # Test source files (auto-discovered: test_*.c)
-TEST_SRCS      = $(wildcard test_*.c) test_main.c mock_rtc.c mock_modem.c mock_shock.c
+TEST_SRCS      = $(wildcard test_*.c) test_main.c mock_rtc.c mock_modem.c mock_shock.c mock_cfg.c
 
 ALL_SRCS       = $(TEST_SRCS) $(SRC_UNDER_TEST)
 OBJECTS        = $(addprefix $(BUILD_DIR)/,$(notdir $(ALL_SRCS:.c=.o)))

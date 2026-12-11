@@ -4,6 +4,7 @@
 #include "event.h"
 #include "inp.h"
 #include "system.h"
+#include "switch.h"
 #include "power.h"
 
 #include "log.h"
@@ -36,6 +37,9 @@ static os_timer_t bat_connect_tm = 0;
 
 static void _charging_on(void)
 {
+    if (switch_get(SWITCH_ID_BATTERY_MODE) == SWITCH_BATTERY_MODE_PRIMARY)
+        return; // primary cell must never be charged
+
     if (_charging)
         return;
 
@@ -229,6 +233,13 @@ void power_task (void)
         _init_needed = false;
         LOG_DEBUG("init done");
         return;
+    }
+
+    if (_charging
+     && (switch_get(SWITCH_ID_BATTERY_MODE) == SWITCH_BATTERY_MODE_PRIMARY))
+    {   // configuration changed to a primary cell while charging
+        LOG_WARNING("primary cell, charging OFF");
+        _charging_off();
     }
 
     if (_batt_connected)

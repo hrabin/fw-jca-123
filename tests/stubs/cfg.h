@@ -17,6 +17,7 @@ typedef u8  access_auth_t;
 #define CFG_ID_CMS_SERVER_ADDR  (0)
 #define CFG_ID_CMS_ACCOUNT  (0)
 #define CFG_ID_MODEM_BAND   (0)
+#define CFG_ID_MAIN_SWITCH  (4)
 
 #define CFG_ID_TEXT_EVENT_NAME_000   (1000)
 #define CFG_ID_TEXT_EVENT_NAME_001   (1001)
@@ -60,12 +61,19 @@ typedef u8  access_auth_t;
 #define CFG_ID_USER3_NAME            (1112)
 #define CFG_ID_USER4_NAME            (1113)
 
+// Host tests set these to provide a CFG_ID_MAIN_SWITCH value.
+extern ascii cfg_test_main_switch[CFG_ITEM_SIZE];
+extern bool cfg_test_main_switch_valid;
+
 static inline bool cfg_read(buf_t *dest, cfg_id_t id, access_auth_t auth)
 {
-    (void)dest;
-    (void)id;
     (void)auth;
-    return (false);
+
+    if ((id != CFG_ID_MAIN_SWITCH) || ! cfg_test_main_switch_valid)
+        return (false);
+
+    buf_append_str(dest, cfg_test_main_switch);
+    return (true);
 }
 
 static inline ascii *cfg_read_static(cfg_id_t id)

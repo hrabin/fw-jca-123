@@ -20,6 +20,7 @@
 #include "shock.h"
 #include "sms_processing.h"
 #include "storage.h"
+#include "switch.h"
 #include "system.h"
 #include "text.h"
 #include "tracer.h"
@@ -304,6 +305,9 @@ void app_reinit_req(cfg_id_t id)
     case CFG_ID_MAIN_SETUP:
         _reinit_mask |= _REINIT_MAIN;
         break;
+    case CFG_ID_MAIN_SWITCH:
+        switch_reinit();
+        break;
     case CFG_ID_MODEM_BAND:
         _reinit_mask |= _REINIT_MODEM;
         break;
@@ -337,6 +341,7 @@ void app_main_init (void)
 
     APP_INIT ("INIT STORAGE  ... ", storage_init());
     APP_INIT ("INIT CFG      ... ", cfg_init());
+    APP_INIT ("INIT SWITCH   ... ", switch_init());
     APP_INIT ("INIT POWER    ... ", power_init());
     APP_INIT ("INIT INP      ... ", inp_init());
     APP_INIT ("INIT OUT      ... ", out_init());
