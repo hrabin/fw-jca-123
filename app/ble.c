@@ -158,10 +158,28 @@ static bool _process_response(char *data, size_t len)
 #define _FOB_IDX_FIRST 16
 #define _FOB_COUNT     4
 
-#define _RF_INP_IDLE   0
-#define _RF_INP_ACTIVE 1
-#define _RF_INP_UNSET 20
-#define _RF_INP_SET   21
+// The state bits, as they go on the wire.
+#define DEV_LOST    BIT(0)
+#define DEV_ERROR   BIT(1)
+#define DEV_TAMPER  BIT(2)
+#define DEV_BATTERY BIT(3)
+
+// `inp` as a level: the input's state now, sent on the periodic re-send.
+#define DEV_INPUT_INACTIVE 0
+#define DEV_INPUT_ACTIVE   1
+
+// `inp` as an edge: sent when it happens, and never repeated by the re-send.
+// The two share their numbers with the fob packet's set/unset command.
+#define DEV_INPUT_DEACTIVATED 20
+#define DEV_INPUT_ACTIVATED   21
+
+// A momentary event. Nothing here produces it: an IAS Zone has alarm and
+// restore bits and no pulse, so a momentary sensor is an activation and a
+// deactivation. Reserved for a source that says otherwise.
+#define DEV_INPUT_PULSE 22
+
+
+#define _RF_INP_IDLE   DEV_INPUT_INACTIVE
 
 static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
 {
@@ -186,7 +204,7 @@ static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
         return (true);
     }
 
-    if ((inp != _RF_INP_SET) && (inp != _RF_INP_UNSET))
+    if ((inp != DEV_INPUT_ACTIVATED) && (inp != DEV_INPUT_DEACTIVATED))
     {
         LOG_INFO("FOB%u: unknown command %u", fob + 1, inp);
         return (true);
@@ -197,7 +215,7 @@ static bool _process_fob(unsigned int idx, unsigned int state, unsigned int inp)
     access.source = (event_source_e)(EVENT_SOURCE_USER1 + fob);
     access.channel = EVENT_CHANNEL_RF; // a wireless remote control
 
-    if (inp == _RF_INP_SET)
+    if (inp == DEV_INPUT_ACTIVATED)
     {
         LOG_INFO("FOB%u: set", fob + 1);
         system_set(&access);
@@ -253,7 +271,12 @@ static bool _process_input(char *data, size_t len)
         return (true);
     }
 
-    if (inp > 1)
+    if (inp == DEV_INPUT_ACTIVATED)
+        inp = DEV_INPUT_ACTIVE;
+    else if (inp == DEV_INPUT_DEACTIVATED)
+        inp = DEV_INPUT_INACTIVE;
+
+    if ((inp != DEV_INPUT_ACTIVE) && (inp != DEV_INPUT_INACTIVE))
     {   // documented values are 0 (inactive) and 1 (active)
         LOG_INFO("RF: bad line \"%s\"", data);
         return (true);
