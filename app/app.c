@@ -390,10 +390,24 @@ void app_task_slow(void)
 
 void app_task_comm(void)
 {   // tasks may take more than 1s
+    static int err = 0;
+
     _reinit_task();
     _time_sync_task();
-    modem_main_task();
     gps_maintenance();
+
+    if (power_error())
+    {   // running without normal power (maybe addon module power or debugger)
+        // modem without power
+        if ((err & 0x3F) == 0)
+        {
+            LOG_ERROR("POWER failed");
+        }
+        err++;
+        return;
+    }
+
+    modem_main_task();
 
     if (modem_main_state() != MODEM_MAIN_STATE_NET_OK)
     {

@@ -13,6 +13,10 @@ float analog_main_v(void);
 u32 analog_batt_mv(void);
 float analog_batt_v(void);
 
+u32 analog_v4_mv(void);
+
+u32 analog_vcc_mv(void);
+
 float analog_temp_c(void);
 
 

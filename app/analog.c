@@ -60,6 +60,16 @@ float analog_batt_v(void)
     return (v / 1000);
 }
 
+u32 analog_v4_mv(void)
+{   // primary step down output voltage
+    return (_fix_value(adc_get_value(ADC_CH_V4))); // [mv]
+}
+
+u32 analog_vcc_mv(void)
+{   // mcu voltage
+    return (_fix_value(adc_get_value(ADC_CH_VBAT))); // [mv]
+}
+
 float analog_temp_c(void)
 {
     float v = adc_get_value(ADC_CH_TEMP)*4096/TEMPSENSOR_CAL_VREFANALOG;

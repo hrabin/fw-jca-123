@@ -113,6 +113,10 @@ static bool _cmd_dbg(buf_t *result, const struct _cmd_t *cmd,  const char **ppte
     case 10:
         return (tracer_test());
 
+    case 11:
+        LOG_INFO("V: main: %lu, batt: %lu, v4: %lu, vcc: %lu", analog_main_mv(), analog_batt_mv(), analog_v4_mv(), analog_vcc_mv());
+        break;
+
     case 20: // simulate incomming SMS
         if (! cmd_fetch_separator(pptext))
             return (false);

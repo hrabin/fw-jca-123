@@ -25,9 +25,10 @@
 
 extern u32 system_io_state;
 
-#define SYSTEM_INT_POWER_FAIL BIT(0)
-#define SYSTEM_INT_BATT_LOW   BIT(1)
-#define SYSTEM_INT_BATT_FAIL  BIT(2)
+#define SYSTEM_INT_POWER_FAIL  BIT(0) // main power fail, running from battery
+#define SYSTEM_INT_BATT_LOW    BIT(1)
+#define SYSTEM_INT_BATT_FAIL   BIT(2)
+#define SYSTEM_INT_POWER_ERROR BIT(3) // unexpected power, i.e. 3v3 powered by debugger
 extern u32 system_int_state;
 
 bool system_init(void);

@@ -11,6 +11,7 @@ typedef enum {
 
 bool power_init(void);
 bool power_status(void);
+bool power_error(void);
 bool power_bat_status(void);
 void power_task(void);
 bool power_batt_ok(void);

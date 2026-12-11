@@ -192,6 +192,13 @@ bool power_status(void)
     return (system_int_state & SYSTEM_INT_POWER_FAIL ? false : true);
 }
 
+bool power_error(void)
+{
+    bool power_error = (analog_v4_mv() < 3000) ? true : false;
+    system_int_state_update(SYSTEM_INT_POWER_ERROR, power_error);
+    return (power_error);
+}
+
 void power_task (void)
 {
 #define _TASK_PERIOD (100 * OS_TIMER_MS)
