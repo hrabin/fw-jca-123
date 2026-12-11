@@ -15,7 +15,6 @@ LOG_DEF("HIB");
 
 #define _REPLY_GRACE      (10 * OS_TIMER_SECOND) // reply must leave first
 #define _MODEM_OFF_RETRY  (1 * OS_TIMER_SECOND)  // retry period of the modem off
-#define _MODULE_SUSPEND_CMD "SUSPEND"            // addon module on uart4
 
 static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
@@ -39,18 +38,13 @@ static bool _key_active(void)
     return (HW_KEY_IN ? true : false);
 }
 
-static void _module_suspend(void)
-{   // tell the addon module to go to its own low power mode before the supply
-    // is switched off. ble_cmd() handles the module power pin itself.
-    LOG_DEBUG("%s", _MODULE_SUSPEND_CMD);
-    ble_cmd(_MODULE_SUSPEND_CMD);
-}
-
 static void _power_down(void)
 {   // everything switchable except the CPU and the RTC
     gps_io_pwr(OFF);
 
-    HW_BLE_PWRC_LOW;
+    // the module is enabled by PWRC low (see ble_init()), so HIGH turns it
+    // off; RST is kept asserted while it is off
+    HW_BLE_PWRC_HI;
     HW_BLE_RST_LOW;
 
     HW_CAN_SHDN_LOW;
@@ -183,7 +177,8 @@ void hibernate_task(void)
         return;
     }
 
-    _module_suspend();
+    LOG_DEBUG("SUSPEND");
+    ble_suspend(); // module to sleep + TX parked high
 
     // no task may touch a powered down peripheral before the mode is entered
     vTaskSuspendAll();
@@ -192,6 +187,7 @@ void hibernate_task(void)
     (void) xTaskResumeAll();
 
     // unreachable unless Shutdown mode failed
+    ble_resume();
     lpm_wakeup_timer_stop();
     _end();
 }

@@ -98,6 +98,9 @@
 #define HW_BLE_UART_GETCHAR()       uart4_getchar()
 #define HW_BLE_UART_PUTCHAR(ch)     uart4_putchar(ch)
 #define HW_BLE_UART_INIT(baud)      uart4_init(baud)
+// TX held high through a low power mode (the addon module wakes on a low)
+#define HW_BLE_UART_SLEEP           uart4_sleep()
+#define HW_BLE_UART_WAKEUP          uart4_wakeup()
 #define HW_BLE_RST_BIT              (8)
 #define HW_BLE_RST_PORT             GPIOC
 #define HW_BLE_RST_INIT             GPIO_MODE(HW_BLE_RST_PORT, HW_BLE_RST_BIT, GPIO_MODE_OUTPUT)

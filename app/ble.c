@@ -10,6 +10,8 @@ LOG_DEF("BLE");
 
 #define _BUF_SIZE TTY_BUF_SIZE
 
+#define _SUSPEND_CMD "SUSPEND" // module low power command (hibernate)
+
 static tty_parse_callback_t _rx_callback = NULL;
 
 static bool _connected = false;
@@ -317,6 +319,19 @@ void ble_cmd(const ascii *buf)
 
     OS_DELAY(100);
     HW_BLE_PWRC_HI;
+}
+
+void ble_suspend(void)
+{   // Module side of the hibernate handshake: it saves its state on SUSPEND
+    // and stays asleep only while its RX line (our TX) does not go low, so the
+    // line is parked high for the whole low power period.
+    ble_cmd(_SUSPEND_CMD);
+    HW_BLE_UART_SLEEP;
+}
+
+void ble_resume(void)
+{   // Undo ble_suspend() when the unit keeps running.
+    HW_BLE_UART_WAKEUP;
 }
 
 void ble_send(const void *buf, size_t count)

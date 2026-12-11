@@ -5,9 +5,10 @@
 
 // Low power "hibernate" mode: the unit stays awake for HIBERNATE_ON_TIME and
 // then sleeps for HIBERNATE_OFF_TIME, repeating. During the OFF period the CPU
-// is in Stop 1 mode with every switchable peripheral powered down; the RTC
-// wakeup timer and the INP_KEY input (PB0) bring it back. Any valid command
-// received while awake, or INP_KEY going active, ends the hibernation.
+// is in Shutdown mode with every switchable peripheral powered down; only the
+// RTC wakeup timer brings it back (that is a reset, so the cycle is resumed
+// from the backup domain). Any valid command received while awake, or INP_KEY
+// going active, ends the hibernation.
 
 #ifndef HIBERNATE_ON_TIME
   #define HIBERNATE_ON_TIME   (10 * 60)     // [s] awake period
@@ -15,11 +16,6 @@
 #ifndef HIBERNATE_OFF_TIME
   #define HIBERNATE_OFF_TIME  (4 * 60 * 60) // [s] sleep period
 #endif
-
-// The IWDG keeps running in Stop mode (LSI based, ~2.4 s with the default
-// settings), so the OFF period is a sequence of short Stop cycles, one
-// watchdog feed each. Must stay well below the shortest IWDG period.
-#define HIBERNATE_WAKE_PERIOD (1) // [s]
 
 bool hibernate_init(void);
 void hibernate_task(void);
