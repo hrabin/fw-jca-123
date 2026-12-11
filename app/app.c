@@ -9,6 +9,7 @@
 #include "event.h"
 #include "gps.h"
 #include "hardware.h"
+#include "hibernate.h"
 #include "inp.h"
 #include "led.h"
 #include "log.h"
@@ -343,6 +344,7 @@ void app_main_init (void)
     APP_INIT ("INIT CFG      ... ", cfg_init());
     APP_INIT ("INIT SWITCH   ... ", switch_init());
     APP_INIT ("INIT POWER    ... ", power_init());
+    APP_INIT ("INIT HIBERNATE... ", hibernate_init());
     APP_INIT ("INIT INP      ... ", inp_init());
     APP_INIT ("INIT OUT      ... ", out_init());
     APP_INIT ("INIT CAN      ... ", can_init());
@@ -366,7 +368,8 @@ void app_main_init (void)
     modem_main_rq_state(MODEM_MAIN_STATE_NET_OK);
     OS_DELAY(10);
 
-    event_create(EVENT_ID_BOOT_UP, EVENT_SOURCE_UNIT);
+    if (! hibernate_resume())
+        event_create(EVENT_ID_BOOT_UP, EVENT_SOURCE_UNIT);
 }
 
 void app_task_fast(void)
@@ -396,6 +399,8 @@ void app_task_slow(void)
 void app_task_comm(void)
 {   // tasks may take more than 1s
     static int err = 0;
+
+    hibernate_task(); // may enter low power mode, does not return then
 
     _reinit_task();
     _time_sync_task();

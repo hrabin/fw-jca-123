@@ -9,6 +9,7 @@
 #include "event_memory.h"
 #include "gps.h"
 #include "gpreg.h"
+#include "hibernate.h"
 #include "flash_lib.h"
 #include "hw_info.h"
 #include "inp.h"
@@ -39,6 +40,7 @@ LOG_DEF("CMD");
     _CMD("CFG",       _cmd_cfg,       _cmd_cfg_set, 0, ACCESS_USER,    "CFG=<n>[,\"value\"]"), \
     _CMD("GPS",       _cmd_gps,       _cmd_gps_set, 0, ACCESS_USER,    "get GPS coordinates"), \
     _CMD("HELP",      _cmd_help,      NULL,         0, ACCESS_NONE,    "Show this help text"), \
+    _CMD("HIBERNATE", _cmd_hibernate, NULL,         0, ACCESS_ADMIN,   "enter low power mode"), \
     _CMD("IO",        _cmd_io,        NULL,         0, ACCESS_USER,    "get IO state"), \
     _CMD("LOCK",      _cmd_lock,      NULL,         0, ACCESS_USER,    "lock pulse"), \
     _CMD("MEM",       _cmd_mem,       _cmd_mem_set, 0, ACCESS_USER,    "Get event memory"), \
@@ -520,6 +522,14 @@ static bool _cmd_gps_set(buf_t *result, const struct _cmd_t *cmd,  const char **
     gps_set_unso(num & 0xFF);
     gps_temporary_start_tmout(60*60);
 
+    return (true);
+}
+
+static bool _cmd_hibernate(buf_t *result, const cmd_t *cmd, access_t *access)
+{   // the unit goes to sleep after this reply is sent
+    hibernate_request();
+    buf_append_fmt(result, "%s OK", cmd->text);
+    cmd_nl(result);
     return (true);
 }
 
@@ -1078,6 +1088,9 @@ bool cmd_process_text(buf_t *result, const char *ptext, access_t *access)
         ptext++;
         _skip_spaces(&ptext);
     }
+
+    // at least one valid command was accepted
+    hibernate_command();
 
     return (true);
 }

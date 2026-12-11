@@ -46,6 +46,7 @@ C_SOURCES +=  \
   $(DIR_ROOT)/event_memory.c \
   $(DIR_ROOT)/gps.c \
   $(DIR_ROOT)/gps_io.c \
+  $(DIR_ROOT)/hibernate.c \
   $(DIR_ROOT)/inp.c \
   $(DIR_ROOT)/main.c \
   $(DIR_ROOT)/net.c \
@@ -79,6 +80,7 @@ C_SOURCES +=  \
   $(DIR_DRV)/int_flash.c \
   $(DIR_DRV)/irq.c \
   $(DIR_DRV)/lis2dh12.c \
+  $(DIR_DRV)/lpm.c \
   $(DIR_DRV)/rtc.c \
   $(DIR_DRV)/spi.c \
   $(DIR_DRV)/sys.c \
