@@ -101,6 +101,7 @@
 // TX held high through a low power mode (the addon module wakes on a low)
 #define HW_EXT_UART_SLEEP           uart4_sleep()
 #define HW_EXT_UART_WAKEUP          uart4_wakeup()
+#define HW_EXT_UART_BREAK           uart4_break()
 #define HW_EXT_RST_BIT              (8)
 #define HW_EXT_RST_PORT             GPIOC
 #define HW_EXT_RST_INIT             GPIO_MODE(HW_EXT_RST_PORT, HW_EXT_RST_BIT, GPIO_MODE_OUTPUT)

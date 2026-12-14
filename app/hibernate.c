@@ -188,6 +188,14 @@ static void _off_period(void)
     LOG_DEBUG("SUSPEND");
     extmod_suspend(); // module to sleep + TX parked high
 
+    // let the last console line (the SUSPEND response log) leave before the
+    // USART clock stops in Stop mode
+    {
+        u16 wait = 50;
+        while (! uart1_idle() && wait--)
+            OS_DELAY(1);
+    }
+
     // no task may touch a powered down peripheral before the mode is entered
     OS_TASK_SUSPEND_ALL();
     _power_down();

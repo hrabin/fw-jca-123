@@ -10,7 +10,7 @@
 
 bool extmod_init(tty_parse_callback_t callback);
 bool extmod_connected(void);
-void extmod_cmd(const ascii *buf);
+bool extmod_cmd(const ascii *cmd, const ascii *response, size_t timeout_ms);
 void extmod_suspend(void);
 void extmod_wakeup_uart(void);
 void extmod_resume(void);

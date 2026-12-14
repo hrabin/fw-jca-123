@@ -11,7 +11,9 @@ LOG_DEF("EXT");
 #define _BUF_SIZE TTY_BUF_SIZE
 
 #define _SUSPEND_CMD "SUSPEND" // module low power command (hibernate)
+#define _SUSPEND_REPLY "SUSPEND" // module answers "SUSPEND OK"
 #define _WAKEUP_CMD  "WAKEUP"  // module wakeup command (hibernate resume)
+#define _WAKEUP_REPLY  "READY" // module restarts and answers "READY"
 
 static tty_parse_callback_t _rx_callback = NULL;
 
@@ -22,6 +24,9 @@ static size_t _tx_buf_wr_idx = 0;
 
 static char _rx_buf[_BUF_SIZE];
 static size_t _rx_len = 0;
+
+static bool _process_response(char *data, size_t len);
+static bool _process_input(char *data, size_t len);
 
 static void _clear_buf(void)
 {
@@ -36,60 +41,76 @@ static void _clear_buf(void)
 #define _TEST_REPLY      "+VERSION="
 #define _BOOT_DELAY_MS   200   // module boot time after the reset is released
 #define _TEST_TMOUT_MS   500
-#define _TEST_LINE_SIZE  64
 
-static void _ext_uart_put(const ascii *text)
-{   // raw write; no PWRC toggling (that is what the EXT= console command does)
-    while (*text != '\0')
-        HW_EXT_UART_PUTCHAR(*text++);
+// Reply to the pending command (extmod_cmd). A reply is OK when the first
+// strlen(response) bytes of a received line match; the module may append more.
+#define _CMD_TMOUT_MS   500
+#define _WAKEUP_TMOUT_MS 1000 // module restarts on wakeup, READY comes later
 
-    HW_EXT_UART_PUTCHAR('\r');
-    HW_EXT_UART_PUTCHAR('\n');
+static const ascii *_response = NULL;
+static volatile bool _response_done = false;
+static bool _rx_direct = false; // pump RX here (init, before tasks run)
+
+static bool _response_match(const char *line)
+{
+    if ((_response == NULL) || _response_done)
+        return (false);
+
+    if (strnicmp(line, _response, (unsigned char)strlen(_response)) != 0)
+        return (false);
+
+    _response_done = true;
+    LOG_DEBUG("response: %s", line);
+    return (true);
+}
+
+static void _rx_task(void)
+{
+    s16 ch;
+
+    while ((ch = HW_EXT_UART_GETCHAR()) >= 0)
+    {
+        if ((ch == '\r') || (ch == '\n'))
+        {
+            ch = '\0';
+        }
+        _rx_buf[_rx_len] = ch;
+
+        if (ch =='\0')
+        {
+            if (_rx_len>0)
+            {
+                if (_response_match(_rx_buf))
+                {   // expected answer to the pending command
+                }
+                else if (_process_response(_rx_buf, _rx_len))
+                {   // response consumed as AT command response
+                }
+                else if (_process_input(_rx_buf, _rx_len))
+                {   // response consumed as input activity
+                }
+                else if (_rx_callback != NULL)
+                {
+                    LOG_INFO("rx: %s", _rx_buf);
+
+                    if (_connected)
+                        _rx_callback(_rx_buf);
+                }
+
+                _rx_len = 0;
+            }
+        }
+        else if (_rx_len < (_BUF_SIZE-1))
+            _rx_len++;
+    }
 }
 
 static bool _ext_comm_test(void)
-{
-    ascii line[_TEST_LINE_SIZE];
-    size_t n = 0;
-    os_timer_t timeout;
-    int ch;
-
-    // drop whatever the module said while it was booting
+{   // drop whatever the module said while it was booting
     while (HW_EXT_UART_GETCHAR() >= 0)
         ;
 
-    _ext_uart_put(_TEST_CMD);
-
-    timeout = os_timer_get() + _TEST_TMOUT_MS;
-    while (os_timer_get() < timeout)
-    {
-        ch = HW_EXT_UART_GETCHAR();
-        if (ch < 0)
-        {
-            OS_DELAY(1);
-            continue;
-        }
-
-        if ((ch == '\r') || (ch == '\n'))
-        {
-            if (n == 0)
-                continue;   // empty line
-
-            line[n] = '\0';
-            n = 0;
-            LOG_DEBUGL(5, "test: \"%s\"", line);
-
-            if (strstr(line, _TEST_REPLY) != NULL)
-                return (true);
-
-            continue;   // the module may answer with more than one line
-        }
-
-        if (n < (sizeof(line) - 1))
-            line[n++] = (char)ch;
-    }
-
-    return (false);
+    return (extmod_cmd(_TEST_CMD, _TEST_REPLY, _TEST_TMOUT_MS));
 }
 
 bool extmod_init(tty_parse_callback_t callback)
@@ -103,19 +124,21 @@ bool extmod_init(tty_parse_callback_t callback)
     OS_DELAY(1);
     HW_EXT_RST_HI;
 
+    HW_EXT_UART_BREAK; // wakeup in case module deep-sleep
+
     // Verify the module is really there and answering.  Nothing else is
     // reading UART4 at this point (extmod_task() runs later, from task_app_slow),
-    // so the reply can be collected here directly.
+    // so the reply is pumped here directly.
     OS_DELAY(_BOOT_DELAY_MS);
 
-    HW_EXT_PWRC_LOW;
+    _rx_direct = true;
 
     bool result = _ext_comm_test();
+    _rx_direct = false;
     if (! result)
     {
         LOG_ERROR("no answer to " _TEST_CMD);
     }
-    HW_EXT_PWRC_HI;
 
     return (result);
 }
@@ -302,31 +325,60 @@ bool extmod_connected(void)
     return (_connected);
 }
 
-void extmod_cmd(const ascii *buf)
+bool extmod_cmd(const ascii *cmd, const ascii *response, size_t timeout_ms)
 {
+    const ascii *p = cmd;
+    bool ok = true;
+
+    _response = response;
+    _response_done = (response == NULL);
+
     HW_EXT_PWRC_LOW;
     OS_DELAY(100);
-    while (*buf != '\0')
+    while (*p != '\0')
     {
-        if (! HW_EXT_UART_PUTCHAR(*buf))
+        if (! HW_EXT_UART_PUTCHAR(*p))
         {
             LOG_ERROR("send failed");
+            ok = false;
             break;
         }
-        buf++;
+        p++;
     }
     HW_EXT_UART_PUTCHAR('\r');
     HW_EXT_UART_PUTCHAR('\n');
 
-    OS_DELAY(100);
+    if (response == NULL)
+    {
+        OS_DELAY(100);
+        HW_EXT_PWRC_HI;
+        return (ok);
+    }
+
+    os_timer_t tmout = os_timer_get() + timeout_ms;
+    while (! _response_done && (os_timer_get() < tmout))
+    {
+        if (_rx_direct)
+            _rx_task(); // no tasks running yet (extmod_init)
+        OS_DELAY(1);
+    }
+
+    ok = ok && _response_done;
+    if (! _response_done)
+        LOG_WARNING("no response to \"%s\"", cmd);
+
+    _response = NULL;
+    _response_done = false;
     HW_EXT_PWRC_HI;
+    return (ok);
 }
 
 void extmod_suspend(void)
 {   // Module side of the hibernate handshake: it saves its state on SUSPEND
     // and stays asleep only while its RX line (our TX) does not go low, so the
     // line is parked high for the whole low power period.
-    extmod_cmd(_SUSPEND_CMD);
+    if (! extmod_cmd(_SUSPEND_CMD, _SUSPEND_REPLY, _CMD_TMOUT_MS))
+        LOG_WARNING(_SUSPEND_CMD " no answer");
     HW_EXT_UART_SLEEP;
 }
 
@@ -340,7 +392,9 @@ void extmod_resume(void)
 {   // Undo extmod_suspend(): wake the module, like SUSPEND did on the sleep
     // side. Needs the scheduler running (extmod_cmd() delays).
     HW_EXT_UART_WAKEUP;
-    extmod_cmd(_WAKEUP_CMD);
+    HW_EXT_UART_BREAK; // 10 ms low on RX wakes the module
+    if (! extmod_cmd(_WAKEUP_CMD, _WAKEUP_REPLY, _WAKEUP_TMOUT_MS))
+        LOG_WARNING(_WAKEUP_CMD " no answer");
 }
 
 void extmod_send(const void *buf, size_t count)
@@ -369,39 +423,7 @@ void extmod_task(void)
     s16 ch;
     u16 n = 0;
 
-    // process UART RX data
-    while ((ch = HW_EXT_UART_GETCHAR()) >= 0)
-    {
-        if ((ch == '\r') || (ch == '\n'))
-        {
-            ch = '\0';
-        }
-        _rx_buf[_rx_len] = ch;
-
-        if (ch =='\0')
-        {
-            if (_rx_len>0)
-            {
-                if (_process_response(_rx_buf, _rx_len))
-                {   // response consumed as AT command response
-                }
-                else if (_process_input(_rx_buf, _rx_len))
-                {   // response consumed as input activity
-                }
-                else if (_rx_callback != NULL)
-                {
-                    LOG_INFO("rx: %s", _rx_buf);
-
-                    if (_connected)
-                        _rx_callback(_rx_buf);
-                }
-
-                _rx_len = 0;
-            }
-        }
-        else if (_rx_len < (_BUF_SIZE-1))
-            _rx_len++;
-    }
+    _rx_task();
 
     // TX task
     if (! _connected)

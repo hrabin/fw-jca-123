@@ -320,7 +320,7 @@ static bool _cmd_extmod(buf_t *result, const struct _cmd_t *cmd,  const char **p
     // EXT=AT+NAMEJCA123-1
     //
 
-    extmod_cmd(*pptext);
+    extmod_cmd(*pptext, NULL, 0);
     return (true);
 }
 
