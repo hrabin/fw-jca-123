@@ -1,7 +1,7 @@
 #include "app.h"
 #include "alarm.h"
 #include "analog.h"
-#include "ble.h"
+#include "extmod.h"
 #include "can.h"
 #include "cfg.h"
 #include "cmd.h"
@@ -43,7 +43,7 @@ static u32 _siren_beep_time = 0;
 #define _SIREN_BEEP_TIME_DEF  5 // [ms]
 #define _SIREN_BEEP_TIME_MAX 50 // [ms]
 
-static access_t _ble_access = {
+static access_t _ext_access = {
     .auth = ACCESS_NONE,
     .channel = EVENT_CHANNEL_BLE
 };
@@ -255,42 +255,42 @@ static void _time_sync_task(void)
     }
 }
 
-static void _ble_rx_parser(char *data)
+static void _ext_rx_parser(char *data)
 {
     buf_t *result = cmd_get_buf();
 
     app_main_led_single(0xFFFF, 10);
 
-    if (os_timer_get() > (_ble_access.time + ACCESS_BLE_TIMEOUT))
-        _ble_access.auth = ACCESS_NONE;
+    if (os_timer_get() > (_ext_access.time + ACCESS_EXT_TIMEOUT))
+        _ext_access.auth = ACCESS_NONE;
 
-    _ble_access.time = os_timer_get();
+    _ext_access.time = os_timer_get();
 
-    if (cmd_process_text(result, data, &_ble_access))
+    if (cmd_process_text(result, data, &_ext_access))
     {
         log_lock();
-        ble_send(NL, strlen(NL));
-        ble_send(buf_data(result), buf_length(result));
-        ble_send(NL, strlen(NL));
-        ble_send(TEXT_DONE, strlen(TEXT_DONE));
+        extmod_send(NL, strlen(NL));
+        extmod_send(buf_data(result), buf_length(result));
+        extmod_send(NL, strlen(NL));
+        extmod_send(TEXT_DONE, strlen(TEXT_DONE));
         log_unlock();
     }
     else
     {
-        ble_send(TEXT_ERROR, strlen(TEXT_ERROR));
+        extmod_send(TEXT_ERROR, strlen(TEXT_ERROR));
     }
     cmd_return_buf(result);
 }
 
-static void _ble_access_update(void)
+static void _ext_access_update(void)
 {
-    if ( _ble_access.auth == ACCESS_NONE)
+    if ( _ext_access.auth == ACCESS_NONE)
         return; // inactive
 
-    if (ble_connected() == false)
+    if (extmod_connected() == false)
     {    // disconnected, clear access
-         _ble_access.auth = ACCESS_NONE;
-         LOG_INFO("BLE access disable");
+         _ext_access.auth = ACCESS_NONE;
+         LOG_INFO("EXT access disable");
     }
 }
 
@@ -355,7 +355,7 @@ void app_main_init (void)
     APP_INIT ("INIT ANALOG   ... ", analog_init());
     APP_INIT ("INIT SYSTEM   ... ", system_init());
     APP_INIT ("INIT GPS      ... ", gps_init());
-    APP_INIT ("INIT BLE      ... ", ble_init(_ble_rx_parser));
+    APP_INIT ("INIT EXTMOD    ... ", extmod_init(_ext_rx_parser));
 
     net_init();
     cms_init();
@@ -390,8 +390,8 @@ void app_task_slow(void)
     storage_maintenance();
     tracer_task();
     event_task();
-    ble_task();
-    _ble_access_update();
+    extmod_task();
+    _ext_access_update();
 
     modem_main_data_rx_process();
 }

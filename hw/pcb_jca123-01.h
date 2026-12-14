@@ -91,26 +91,26 @@
 #define HW_MODEM_UART_ON            RCC->APB1ENR1 |= RCC_APB1ENR1_USART3EN
 #define HW_MODEM_UART_OFF           RCC->APB1ENR1 &= ~RCC_APB1ENR1_USART3EN
 
-// BLE (expansion connector)
+// Extension module slot (expansion connector): BLE / ZigBee / RF receiver
 #define UART4_ON                    1  // (PC10, PC11)
 #define UART4_TX_BUF_DEPTH          128
 #define UART4_RX_BUF_DEPTH          512
-#define HW_BLE_UART_GETCHAR()       uart4_getchar()
-#define HW_BLE_UART_PUTCHAR(ch)     uart4_putchar(ch)
-#define HW_BLE_UART_INIT(baud)      uart4_init(baud)
+#define HW_EXT_UART_GETCHAR()       uart4_getchar()
+#define HW_EXT_UART_PUTCHAR(ch)     uart4_putchar(ch)
+#define HW_EXT_UART_INIT(baud)      uart4_init(baud)
 // TX held high through a low power mode (the addon module wakes on a low)
-#define HW_BLE_UART_SLEEP           uart4_sleep()
-#define HW_BLE_UART_WAKEUP          uart4_wakeup()
-#define HW_BLE_RST_BIT              (8)
-#define HW_BLE_RST_PORT             GPIOC
-#define HW_BLE_RST_INIT             GPIO_MODE(HW_BLE_RST_PORT, HW_BLE_RST_BIT, GPIO_MODE_OUTPUT)
-#define HW_BLE_RST_LOW              GPIO_BIT_CLR(HW_BLE_RST_PORT, HW_BLE_RST_BIT)
-#define HW_BLE_RST_HI               GPIO_BIT_SET(HW_BLE_RST_PORT, HW_BLE_RST_BIT)
-#define HW_BLE_PWRC_BIT             (9)
-#define HW_BLE_PWRC_PORT            GPIOC
-#define HW_BLE_PWRC_INIT            GPIO_MODE(HW_BLE_PWRC_PORT, HW_BLE_PWRC_BIT, GPIO_MODE_OUTPUT)
-#define HW_BLE_PWRC_LOW             GPIO_BIT_CLR(HW_BLE_PWRC_PORT, HW_BLE_PWRC_BIT)
-#define HW_BLE_PWRC_HI              GPIO_BIT_SET(HW_BLE_PWRC_PORT, HW_BLE_PWRC_BIT)
+#define HW_EXT_UART_SLEEP           uart4_sleep()
+#define HW_EXT_UART_WAKEUP          uart4_wakeup()
+#define HW_EXT_RST_BIT              (8)
+#define HW_EXT_RST_PORT             GPIOC
+#define HW_EXT_RST_INIT             GPIO_MODE(HW_EXT_RST_PORT, HW_EXT_RST_BIT, GPIO_MODE_OUTPUT)
+#define HW_EXT_RST_LOW              GPIO_BIT_CLR(HW_EXT_RST_PORT, HW_EXT_RST_BIT)
+#define HW_EXT_RST_HI               GPIO_BIT_SET(HW_EXT_RST_PORT, HW_EXT_RST_BIT)
+#define HW_EXT_PWRC_BIT             (9)
+#define HW_EXT_PWRC_PORT            GPIOC
+#define HW_EXT_PWRC_INIT            GPIO_MODE(HW_EXT_PWRC_PORT, HW_EXT_PWRC_BIT, GPIO_MODE_OUTPUT)
+#define HW_EXT_PWRC_LOW             GPIO_BIT_CLR(HW_EXT_PWRC_PORT, HW_EXT_PWRC_BIT)
+#define HW_EXT_PWRC_HI              GPIO_BIT_SET(HW_EXT_PWRC_PORT, HW_EXT_PWRC_BIT)
 
 // Additional inputs (expansion connector), PC6, PC7
 // internal pull-up (idle state is HIGH, active LOW), no external pull

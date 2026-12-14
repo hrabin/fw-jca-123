@@ -27,7 +27,7 @@ The OFF period is Stop 1 mode (`PWR_CR1.LPMS = 001`), not Shutdown:
   instead of a ~270 µs reset plus a full boot.
 - GPIO configuration and output levels are kept during Stop, so all
   powered-down pin states are simply held by the output drivers: the
-  battery switch (PA3, see below), GNSS_ON, BLE PWRC/RST, CAN_SHDN,
+  battery switch (PA3, see below), GNSS_ON, EXT PWRC/RST, CAN_SHDN,
   LTE_OE, battery charge/test. No PWR pull workaround is needed in Stop.
 
 The STOPWUCK/HSI16 rule applies: after a Stop wakeup the hardware runs on
@@ -45,7 +45,7 @@ loop:
     lpm_stop()                    # Stop 1, WFI
     wake flags: UART -> leave OFF, RTC -> ++elapsed
     until elapsed >= off_min * 60 s
-restore 48 MHz clock, power state, GNSS power if it was on, BLE UART, ADC
+restore 48 MHz clock, power state, GNSS power if it was on, EXT UART, ADC
 request modem NET_OK; ON period starts (deadline from the wake time)
 ```
 

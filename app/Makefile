@@ -36,7 +36,7 @@ C_SOURCES +=  \
   $(DIR_ROOT)/analog.c \
   $(DIR_ROOT)/app.c \
   $(DIR_ROOT)/app_info.c \
-  $(DIR_ROOT)/ble.c \
+  $(DIR_ROOT)/extmod.c \
   $(DIR_ROOT)/can.c \
   $(DIR_ROOT)/cfg.c \
   $(DIR_ROOT)/cfg_table.c \

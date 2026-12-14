@@ -41,8 +41,8 @@ typedef enum {
 #define HIBERNATE_MODE_KEEP  0xFF     // internal: keep the current mode
 
 // Delay between the command request and the OFF entry, letting the command
-// reply leave: short for the local console/BLE, longer for an SMS reply sent
-// through the modem.
+// reply leave: short for the local console/extension module, longer for an
+// SMS reply through the modem.
 #define HIBERNATE_REPLY_GRACE_FAST 200     // [ms]
 #define HIBERNATE_REPLY_GRACE_SMS  (10*1000) // [ms]
 

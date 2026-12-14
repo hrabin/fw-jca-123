@@ -76,7 +76,7 @@ via `../hw`, `../modem`, `../net`, `../lib`, `../sdk`, `../ut`. Build the app fr
 | Modem/network façade | `net.c`, `sms_processing.c`, `server.c` |
 | Storage/flash | `storage.c` |
 | OTA | `update.c` |
-| BLE / CAN | `ble.c`, `can.c` |
+| Extension module / CAN | `extmod.c`, `can.c` |
 | Tracking | `tracer/tracer.c`, `tracer/tracer_h02.c`, `tracer/tracer_sia.c`, `tracer/tracer_buffer.c` |
 | Security center | `cms/cms_main.c`, `cms/cms_sia_ip.c` |
 
@@ -199,7 +199,7 @@ main()
 | Source | Path | Initial auth |
 |--------|------|--------------|
 | UART | `main_cmd_process()` → `cmd_process_text()` | `ACCESS_SYSTEM` (see §7) |
-| BLE | `_ble_rx_parser()` → `cmd_process_text()` | `ACCESS_NONE`, raised by `AUTH` |
+| Extension module | `_ext_rx_parser()` → `cmd_process_text()` | `ACCESS_NONE`, raised by `AUTH` |
 | SMS | `sms_process()` → `sms_parse()` → `cmd_sms_process()` → `cmd_process_text()` | `ACCESS_NONE`, raised by a password prefix |
 
 `cmd_process_text()` resolves a command through `_find_cmd()` over `_CMD_TABLE`
@@ -321,7 +321,7 @@ These are behaviours worth an explicit decision, not necessarily defects.
   `// TODO: detect access by phone_num ?`). Password matching uses a case-insensitive
   **prefix** compare, so trailing characters after a valid password are treated as the
   command. Defaults ship as `admin` and `uhlokRopnude` (`cfg_table.c`).
-- **BLE is tighter:** starts at `ACCESS_NONE`, requires `AUTH`, has a 120 s idle
+- **The extension module channel is tighter:** starts at `ACCESS_NONE`, requires `AUTH`, has a 120 s idle
   timeout, and is revoked on disconnect.
 - **Ownership smells already marked in-tree:** no mutex around AT RX
   (`modem_at.c` TODOs); `cfg_read_static()` returns a single static buffer

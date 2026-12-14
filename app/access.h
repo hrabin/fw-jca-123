@@ -11,7 +11,7 @@
 
 
 #define ACCESS_UART_TIMEOUT (3600 * OS_TIMER_SECOND)
-#define ACCESS_BLE_TIMEOUT (120 * OS_TIMER_SECOND)
+#define ACCESS_EXT_TIMEOUT (120 * OS_TIMER_SECOND)
 
 
 typedef u8 access_auth_t;

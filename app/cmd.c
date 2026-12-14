@@ -2,7 +2,7 @@
 
 #include "alarm.h"
 #include "analog.h"
-#include "ble.h"
+#include "extmod.h"
 #include "buf.h"
 #include "cfg.h"
 #include "cmd.h"
@@ -55,7 +55,7 @@ LOG_DEF("CMD");
     _CMD("VER",       _cmd_ver,       NULL,         0, ACCESS_NONE,    "Request product information"), \
     /* Set of system commands */ \
     _CMD("AT",        NULL,           _cmd_at,      0, ACCESS_SYSTEM,  "send AT-command"), \
-    _CMD("BLE",       NULL,           _cmd_ble,     0, ACCESS_SYSTEM,  "send cmd to BLE module"), \
+    _CMD("EXT",       NULL,           _cmd_extmod,     0, ACCESS_SYSTEM,  "send cmd to extension module"), \
     _CMD("DBG",       NULL,           _cmd_dbg,     0, ACCESS_SYSTEM,   NULL), \
     _CMD("MODEM",     NULL,           _cmd_modem,   0, ACCESS_SYSTEM,   NULL), \
     _CMD("DL",        _cmd_dl,        _cmd_dl_set,  0, ACCESS_SYSTEM,  "set debug level[,select]"), \
@@ -310,17 +310,17 @@ static bool _cmd_at(buf_t *result, const struct _cmd_t *cmd,  const char **pptex
     return (true);
 }
 
-static bool _cmd_ble(buf_t *result, const struct _cmd_t *cmd,  const char **pptext, access_t *access)
+static bool _cmd_extmod(buf_t *result, const struct _cmd_t *cmd,  const char **pptext, access_t *access)
 {
-    // BLE=AT+VERSION
-    // BLE=AT+PIN (deafult "123456")
+    // EXT=AT+VERSION
+    // EXT=AT+PIN (deafult "123456")
 
-    // setup 115200bps: BLE=AT+BAUD8 
-    // for binding :    BLE=AT+TYPE2
-    // BLE=AT+NAMEJCA123-1
+    // setup 115200bps: EXT=AT+BAUD8 
+    // for binding :    EXT=AT+TYPE2
+    // EXT=AT+NAMEJCA123-1
     //
 
-    ble_cmd(*pptext);
+    extmod_cmd(*pptext);
     return (true);
 }
 

@@ -2,7 +2,7 @@
 #include "hardware.h"
 #include "hibernate.h"
 #include "adc.h"
-#include "ble.h"
+#include "extmod.h"
 #include "event.h"
 #include "gps.h"
 #include "gps_io.h"
@@ -86,8 +86,8 @@ static void _power_down(void)
     // the GPIO configuration and output levels are retained.
     gps_io_pwr(OFF);
 
-    // the module stays powered and was put to sleep by ble_suspend(); do not
-    // assert its reset, the state must survive for ble_resume()
+    // the module stays powered and was put to sleep by extmod_suspend(); do not
+    // assert its reset, the state must survive for extmod_resume()
 
     HW_CAN_SHDN_HI; // high is the shutdown state, see can_init()
 
@@ -186,7 +186,7 @@ static void _off_period(void)
     u32 elapsed = 0;
 
     LOG_DEBUG("SUSPEND");
-    ble_suspend(); // module to sleep + TX parked high
+    extmod_suspend(); // module to sleep + TX parked high
 
     // no task may touch a powered down peripheral before the mode is entered
     OS_TASK_SUSPEND_ALL();
@@ -226,7 +226,7 @@ static void _off_period(void)
     power_resume();
     if (gps_was_on)
         gps_io_pwr(ON);
-    ble_wakeup_uart(); // restore the UART while the scheduler is still suspended
+    extmod_wakeup_uart(); // restore the UART while the scheduler is still suspended
     adc_resume();
     adc_read_sync(); // valid readings before power_task() runs again
     if (modem_main_state() == MODEM_MAIN_STATE_OFF)
@@ -235,7 +235,7 @@ static void _off_period(void)
     _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
 
     OS_TASK_RESUME_ALL();
-    ble_resume(); // send WAKEUP to the module
+    extmod_resume(); // send WAKEUP to the module
 
     LOG_WARNING("resume, ON %d min, OFF %d min", _on_min, _off_min);
 }

@@ -1,12 +1,12 @@
 #include "common.h"
 #include "access.h"
-#include "ble.h"
+#include "extmod.h"
 #include "inp.h"
 #include "log.h"
 #include "gpio.h"
 #include "system.h"
 
-LOG_DEF("BLE");
+LOG_DEF("EXT");
 
 #define _BUF_SIZE TTY_BUF_SIZE
 
@@ -38,16 +38,16 @@ static void _clear_buf(void)
 #define _TEST_TMOUT_MS   500
 #define _TEST_LINE_SIZE  64
 
-static void _ble_uart_put(const ascii *text)
-{   // raw write; no PWRC toggling (that is what the BLE= console command does)
+static void _ext_uart_put(const ascii *text)
+{   // raw write; no PWRC toggling (that is what the EXT= console command does)
     while (*text != '\0')
-        HW_BLE_UART_PUTCHAR(*text++);
+        HW_EXT_UART_PUTCHAR(*text++);
 
-    HW_BLE_UART_PUTCHAR('\r');
-    HW_BLE_UART_PUTCHAR('\n');
+    HW_EXT_UART_PUTCHAR('\r');
+    HW_EXT_UART_PUTCHAR('\n');
 }
 
-static bool _ble_comm_test(void)
+static bool _ext_comm_test(void)
 {
     ascii line[_TEST_LINE_SIZE];
     size_t n = 0;
@@ -55,15 +55,15 @@ static bool _ble_comm_test(void)
     int ch;
 
     // drop whatever the module said while it was booting
-    while (HW_BLE_UART_GETCHAR() >= 0)
+    while (HW_EXT_UART_GETCHAR() >= 0)
         ;
 
-    _ble_uart_put(_TEST_CMD);
+    _ext_uart_put(_TEST_CMD);
 
     timeout = os_timer_get() + _TEST_TMOUT_MS;
     while (os_timer_get() < timeout)
     {
-        ch = HW_BLE_UART_GETCHAR();
+        ch = HW_EXT_UART_GETCHAR();
         if (ch < 0)
         {
             OS_DELAY(1);
@@ -92,30 +92,30 @@ static bool _ble_comm_test(void)
     return (false);
 }
 
-bool ble_init(tty_parse_callback_t callback)
+bool extmod_init(tty_parse_callback_t callback)
 {
-    HW_BLE_RST_INIT;
-    HW_BLE_RST_LOW;
-    HW_BLE_PWRC_INIT;
-    HW_BLE_PWRC_HI;
-    HW_BLE_UART_INIT(115200); // The module default is 9600
+    HW_EXT_RST_INIT;
+    HW_EXT_RST_LOW;
+    HW_EXT_PWRC_INIT;
+    HW_EXT_PWRC_HI;
+    HW_EXT_UART_INIT(115200); // The module default is 9600
     _rx_callback = callback;
     OS_DELAY(1);
-    HW_BLE_RST_HI;
+    HW_EXT_RST_HI;
 
     // Verify the module is really there and answering.  Nothing else is
-    // reading UART4 at this point (ble_task() runs later, from task_app_slow),
+    // reading UART4 at this point (extmod_task() runs later, from task_app_slow),
     // so the reply can be collected here directly.
     OS_DELAY(_BOOT_DELAY_MS);
 
-    HW_BLE_PWRC_LOW;
+    HW_EXT_PWRC_LOW;
 
-    bool result = _ble_comm_test();
+    bool result = _ext_comm_test();
     if (! result)
     {
         LOG_ERROR("no answer to " _TEST_CMD);
     }
-    HW_BLE_PWRC_HI;
+    HW_EXT_PWRC_HI;
 
     return (result);
 }
@@ -297,53 +297,53 @@ static bool _process_input(char *data, size_t len)
     return (true);
 }
 
-bool ble_connected(void)
+bool extmod_connected(void)
 {
     return (_connected);
 }
 
-void ble_cmd(const ascii *buf)
+void extmod_cmd(const ascii *buf)
 {
-    HW_BLE_PWRC_LOW;
+    HW_EXT_PWRC_LOW;
     OS_DELAY(100);
     while (*buf != '\0')
     {
-        if (! HW_BLE_UART_PUTCHAR(*buf))
+        if (! HW_EXT_UART_PUTCHAR(*buf))
         {
             LOG_ERROR("send failed");
             break;
         }
         buf++;
     }
-    HW_BLE_UART_PUTCHAR('\r');
-    HW_BLE_UART_PUTCHAR('\n');
+    HW_EXT_UART_PUTCHAR('\r');
+    HW_EXT_UART_PUTCHAR('\n');
 
     OS_DELAY(100);
-    HW_BLE_PWRC_HI;
+    HW_EXT_PWRC_HI;
 }
 
-void ble_suspend(void)
+void extmod_suspend(void)
 {   // Module side of the hibernate handshake: it saves its state on SUSPEND
     // and stays asleep only while its RX line (our TX) does not go low, so the
     // line is parked high for the whole low power period.
-    ble_cmd(_SUSPEND_CMD);
-    HW_BLE_UART_SLEEP;
+    extmod_cmd(_SUSPEND_CMD);
+    HW_EXT_UART_SLEEP;
 }
 
-void ble_wakeup_uart(void)
-{   // Restore the UART after ble_suspend() without blocking; the hibernate
+void extmod_wakeup_uart(void)
+{   // Restore the UART after extmod_suspend() without blocking; the hibernate
     // wakeup path calls this while the scheduler is still suspended.
-    HW_BLE_UART_WAKEUP;
+    HW_EXT_UART_WAKEUP;
 }
 
-void ble_resume(void)
-{   // Undo ble_suspend(): wake the module, like SUSPEND did on the sleep
-    // side. Needs the scheduler running (ble_cmd() delays).
-    HW_BLE_UART_WAKEUP;
-    ble_cmd(_WAKEUP_CMD);
+void extmod_resume(void)
+{   // Undo extmod_suspend(): wake the module, like SUSPEND did on the sleep
+    // side. Needs the scheduler running (extmod_cmd() delays).
+    HW_EXT_UART_WAKEUP;
+    extmod_cmd(_WAKEUP_CMD);
 }
 
-void ble_send(const void *buf, size_t count)
+void extmod_send(const void *buf, size_t count)
 {   // WARNING: low level printf output, must keep minimal
     u8 *ptr = (u8 *)buf;
 
@@ -363,14 +363,14 @@ void ble_send(const void *buf, size_t count)
     }
 }
 
-void ble_task(void)
+void extmod_task(void)
 {
     // RX task
     s16 ch;
     u16 n = 0;
 
     // process UART RX data
-    while ((ch = HW_BLE_UART_GETCHAR()) >= 0)
+    while ((ch = HW_EXT_UART_GETCHAR()) >= 0)
     {
         if ((ch == '\r') || (ch == '\n'))
         {
@@ -415,7 +415,7 @@ void ble_task(void)
         if (idx >= _BUF_SIZE)
             idx = 0;
 
-        if (! HW_BLE_UART_PUTCHAR(ch))
+        if (! HW_EXT_UART_PUTCHAR(ch))
             return;
 
         _tx_buf_rd_idx = idx;

@@ -106,7 +106,7 @@ TODO
 ```
 AT: send AT-command
 AUTH: authorize channel AUTH="pass"
-BLE: send cmd to BLE module
+EXT: send cmd to extension module
 CFG: CFG=<n>[,"value"]
 DL: set debug level[,select]
 ECHO: get/set modem echo
@@ -142,7 +142,7 @@ Supports BLE JDY-25M module.
 
 Requires set AT+BAUD set to 115200 (default).
 
- * check version `BLE=AT+VERSION` (tested on `+VERSION=JDY-25M-V1.731`)
- * Set pin `BLE=AT+PIN123456`.
- * Set binding mode `BLE=AT+TYPE2`.
+ * check version `EXT=AT+VERSION` (tested on `+VERSION=JDY-25M-V1.731`)
+ * Set pin `EXT=AT+PIN123456`.
+ * Set binding mode `EXT=AT+TYPE2`.
 
