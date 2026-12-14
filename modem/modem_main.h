@@ -30,6 +30,7 @@ typedef enum {
 bool modem_main_init(void);
 
 bool modem_main_command(modem_command_e command);
+bool modem_main_power_off(void); // power down for a long period, true if confirmed
 void modem_main_rq_state(modem_main_state_e state);
 void modem_main_delivery_report (u8 sms_id, u8 result);
 

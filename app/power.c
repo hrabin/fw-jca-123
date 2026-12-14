@@ -332,6 +332,11 @@ void power_task (void)
     }
 }
 
+bool power_bat_connected(void)
+{
+    return (_batt_connected);
+}
+
 bool power_batt_ok(void)
 {
     if (! _test_done)

@@ -69,14 +69,29 @@ static void _hw_on(void)
     HW_MODEM_PWRKEY_HI;
 }
 
+static bool _power_off_wake(void)
+{   // Power the modem down. It is asleep most of the time (DTR high, see
+    // _hw_sleep()), and a sleeping module ignores RX data, so the AT lock is
+    // used on purpose: it drives DTR low and waits before the command goes
+    // out. With nolock the QPOWD was simply lost and the module stayed on.
+    const ascii *at_off = "AT+QPOWD=1";
+
+    if (modem_at_ok_cmd(&_ms.m, at_off))
+        return (true);
+
+    LOG_WARNING("QPOWD no reply, retry");
+    OS_DELAY(1000);
+
+    return (modem_at_ok_cmd(&_ms.m, at_off));
+}
+
 static void _hw_off(void)
 {
-    const ascii *at_off = "AT+QPOWD=1";
-    if (! modem_at_ok_cmd_nolock(&_ms.m, at_off))
-    {
-        OS_DELAY(1000);
-        modem_at_cmd_nolock(&_ms.m, at_off);
-    }
+    bool off = _power_off_wake();
+
+    if (! off)
+        LOG_ERROR("modem did not power down");
+
     HW_MODEM_OE_LOW;
     HW_MODEM_UART_OFF;
 }
@@ -162,6 +177,30 @@ bool modem_main_init(void)
     _ms.tmout = os_timer_get() + 15*OS_TIMER_SECOND;
     ms_init();
     return (true);
+}
+
+static void _set_state(modem_main_state_e new_state);
+
+bool modem_main_power_off(void)
+{   // Power the modem down and report whether it confirmed (hibernate uses
+    // this: it must not claim "off" when the module ignored the request).
+    bool off;
+
+    modem_main_rq_state(MODEM_MAIN_STATE_OFF);
+
+    if (_ms.state == MODEM_MAIN_STATE_OFF)
+        return (true);
+
+    off = _power_off_wake();
+
+    if (! off)
+        LOG_ERROR("modem did not power down");
+
+    HW_MODEM_OE_LOW;
+    HW_MODEM_UART_OFF;
+    _set_state(MODEM_MAIN_STATE_OFF);
+
+    return (off);
 }
 
 bool modem_main_command(modem_command_e command)
@@ -620,6 +659,7 @@ bool modem_main_init(void)
 }
 
 bool modem_main_command(modem_command_e command) {  return (false); }
+bool modem_main_power_off(void) { return (true); } // nothing to switch off
 void modem_main_task(void) { }
 
 #endif // (MODEM_ENABLED != 1)

@@ -5,6 +5,7 @@
 #include "gps_io.h"
 #include "lpm.h"
 #include "modem_main.h"
+#include "power.h"
 #include "log.h"
 
 LOG_DEF("HIB");
@@ -65,6 +66,43 @@ static bool _key_active(void)
     return (HW_KEY_IN ? true : false);
 }
 
+// Pin state that must survive Shutdown. The GPIO configuration is lost when
+// the mode is entered, so only these pulls keep an enable input from floating:
+// an external regulator switched on by a floating enable costs far more than
+// the whole sleep.
+typedef struct {
+    lpm_port_e port;
+    u8 pin;
+    lpm_pull_e pull;
+} hold_t;
+
+static const hold_t _HOLD[] = {
+    // PB4 (GNSS_ON) is missing on purpose: the PWR pull registers provide no
+    // pull-down for it, so the GNSS switch cannot be held off by firmware.
+    // PA3 (BAT_ENA) is not here either: its level depends on the battery
+    // state, so it is set in _power_down().
+    {LPM_PORT_B, 12, LPM_PULL_DOWN}, // LTE_OE, modem level shifters off
+    {LPM_PORT_B, 14, LPM_PULL_UP},   // CAN_SHDN, transceiver in shutdown
+    {LPM_PORT_C,  0, LPM_PULL_DOWN}, // PWR_BAT_CHARGE, no charging
+    {LPM_PORT_A,  4, LPM_PULL_DOWN}, // PWR_BAT_TEST, no battery load
+    {LPM_PORT_C,  9, LPM_PULL_UP},   // BLE_PWRC, module disabled
+    {LPM_PORT_C,  8, LPM_PULL_DOWN}, // BLE_RST, module held in reset
+};
+
+static void _pin_hold(bool enable)
+{
+    u16 i;
+
+    if (! enable)
+    {
+        lpm_pull_clear_all();
+        return;
+    }
+
+    for (i=0; i<sizeof(_HOLD)/sizeof(_HOLD[0]); i++)
+        lpm_pull_set(_HOLD[i].port, _HOLD[i].pin, _HOLD[i].pull);
+}
+
 static void _power_down(void)
 {   // everything switchable except the CPU and the RTC
     gps_io_pwr(OFF);
@@ -74,7 +112,7 @@ static void _power_down(void)
     HW_BLE_PWRC_HI;
     HW_BLE_RST_LOW;
 
-    HW_CAN_SHDN_LOW;
+    HW_CAN_SHDN_HI; // high is the shutdown state, see can_init()
 
     HW_MODEM_DTR_HI; // modem sleep
     HW_MODEM_OE_LOW; // modem level shifter off
@@ -86,15 +124,23 @@ static void _power_down(void)
 
     HW_PWR_BAT_CHARGE_OFF;
     HW_PWR_BAT_TEST_OFF;
+
+    // the battery switch is left to the power task decision: the pull keeps
+    // that state while Shutdown has no GPIO output (PA3, R19 is DNP)
+    lpm_pull_set(LPM_PORT_A, 3, power_bat_connected()
+        ? LPM_PULL_UP : LPM_PULL_DOWN);
 }
 
 static bool _modem_off(void)
-{   // the modem must be powered down before the unit goes dark
+{   // the modem must be powered down before the unit goes dark. This wakes
+    // it first and reports whether it confirmed, see modem_main_power_off().
     if (modem_main_state() == MODEM_MAIN_STATE_OFF)
         return (true);
 
-    modem_main_rq_state(MODEM_MAIN_STATE_OFF);
-    modem_main_command(MODEM_COMMAND_OFF);
+    if (modem_main_power_off())
+        return (true);
+
+    LOG_ERROR("modem stayed on, retry");
     return (false);
 }
 
@@ -225,10 +271,12 @@ void hibernate_task(void)
     // no task may touch a powered down peripheral before the mode is entered
     vTaskSuspendAll();
     _power_down();
+    _pin_hold(true);
     lpm_shutdown(); // the RTC wakes the unit with a reset
     (void) xTaskResumeAll();
 
     // unreachable unless Shutdown mode failed
+    _pin_hold(false);
     ble_resume();
     lpm_wakeup_timer_stop();
     _end();

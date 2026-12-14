@@ -13,6 +13,7 @@ bool power_init(void);
 bool power_status(void);
 bool power_error(void);
 bool power_bat_status(void);
+bool power_bat_connected(void);   // battery switch is on (cell in use)
 void power_task(void);
 bool power_batt_ok(void);
 
