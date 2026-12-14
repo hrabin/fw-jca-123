@@ -40,7 +40,7 @@ LOG_DEF("CMD");
     _CMD("CFG",       _cmd_cfg,       _cmd_cfg_set, 0, ACCESS_USER,    "CFG=<n>[,\"value\"]"), \
     _CMD("GPS",       _cmd_gps,       _cmd_gps_set, 0, ACCESS_USER,    "get GPS coordinates"), \
     _CMD("HELP",      _cmd_help,      NULL,         0, ACCESS_NONE,    "Show this help text"), \
-    _CMD("HIBERNATE", _cmd_hibernate, _cmd_hibernate_set, 0, ACCESS_ADMIN, "enter low power mode [=<off>[,<on>] min]"), \
+    _CMD("HIBERNATE", _cmd_hibernate, _cmd_hibernate_set, 0, ACCESS_ADMIN, "enter low power mode [=<off>[,<on>[,<mode>]] min]; 0=off, mode 0=temp 1=once 2=fixed"), \
     _CMD("IO",        _cmd_io,        NULL,         0, ACCESS_USER,    "get IO state"), \
     _CMD("LOCK",      _cmd_lock,      NULL,         0, ACCESS_USER,    "lock pulse"), \
     _CMD("MEM",       _cmd_mem,       _cmd_mem_set, 0, ACCESS_USER,    "Get event memory"), \
@@ -539,21 +539,43 @@ static bool _cmd_gps_set(buf_t *result, const struct _cmd_t *cmd,  const char **
     return (true);
 }
 
+static u32 _hibernate_grace(const access_t *access)
+{   // SMS reply goes through the modem, console/BLE replies are quick
+    if (access->channel == EVENT_CHANNEL_SMS)
+        return (HIBERNATE_REPLY_GRACE_SMS);
+
+    return (HIBERNATE_REPLY_GRACE_FAST);
+}
+
 static bool _cmd_hibernate(buf_t *result, const cmd_t *cmd, access_t *access)
 {   // the unit goes to sleep after this reply is sent
-    hibernate_request(0, 0); // keep the current cycle
+    hibernate_request(0, 0, HIBERNATE_MODE_KEEP, _hibernate_grace(access));
     buf_append_fmt(result, "%s OK", cmd->text);
     cmd_nl(result);
     return (true);
 }
 
 static bool _cmd_hibernate_set(buf_t *result, const cmd_t *cmd, const char **pptext, access_t *access)
-{   // HIBERNATE=<minutes off>[,<minutes on>], the ON time defaults to 10 min
+{   // HIBERNATE=<minutes off>[,<minutes on>[,<mode>]]
+    // HIBERNATE=0 switches the hibernate mode off
     cmd_int_t off, on = HIBERNATE_ON_DEF;
+    cmd_int_t mode = HIBERNATE_MODE_TEMPORARY;
 
     if (! cmd_fetch_num(&off, pptext))
     {
         return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+    }
+
+    if (off == 0)
+    {   // switch off hibernate mode; no further parameters expected
+        if (cmd_fetch_separator(pptext))
+        {
+            return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+        }
+        hibernate_off();
+        buf_append_fmt(result, "%s OK", cmd->text);
+        cmd_nl(result);
+        return (true);
     }
 
     if (cmd_fetch_separator(pptext))
@@ -562,17 +584,27 @@ static bool _cmd_hibernate_set(buf_t *result, const cmd_t *cmd, const char **ppt
         {
             return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
         }
+
+        if (cmd_fetch_separator(pptext))
+        {
+            if (! cmd_fetch_num(&mode, pptext))
+            {
+                return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+            }
+        }
     }
 
     if ((off < HIBERNATE_OFF_MIN) || (off > HIBERNATE_OFF_MAX)
-     || (on < HIBERNATE_ON_MIN) || (on > HIBERNATE_ON_MAX))
+     || (on < HIBERNATE_ON_MIN) || (on > HIBERNATE_ON_MAX)
+     || (mode < HIBERNATE_MODE_TEMPORARY) || (mode > HIBERNATE_MODE_FIXED))
     {   // out of range, the current cycle is kept
-        LOG_ERROR("range %d..%d,%d..%d min", HIBERNATE_OFF_MIN,
-            HIBERNATE_OFF_MAX, HIBERNATE_ON_MIN, HIBERNATE_ON_MAX);
+        LOG_ERROR("range %d..%d,%d..%d min, mode %d..%d", HIBERNATE_OFF_MIN,
+            HIBERNATE_OFF_MAX, HIBERNATE_ON_MIN, HIBERNATE_ON_MAX,
+            HIBERNATE_MODE_TEMPORARY, HIBERNATE_MODE_FIXED);
         return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
     }
 
-    if (! hibernate_request(off, on))
+    if (! hibernate_request(off, on, (u8)mode, _hibernate_grace(access)))
     {
         return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
     }

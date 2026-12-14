@@ -23,7 +23,6 @@ LOG_DEF("HIB");
 #define _BKP_TIMES  1                 // off in the high half, on in the low half
 #define _BKP_MAGIC  0x48494245UL      // "HIBE"
 
-#define _REPLY_GRACE      (10 * OS_TIMER_SECOND) // reply must leave first
 #define _TEST_REPLY_GRACE (100 * OS_TIMER_MS)    // let the DBG=70 reply drain
 #define _MODEM_OFF_RETRY  (1 * OS_TIMER_SECOND)  // retry period of the modem off
 #define _POWER_CHECK_PERIOD 60                   // [s] RTC ticks (1 minute)
@@ -33,12 +32,16 @@ static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
 static bool _rq_own = false;   // request was made by the last command
 static bool _test_rq = false;  // DBG=70 immediate OFF request
+static bool _want_off = false; // enter an OFF period next
+static os_timer_t _off_retry = 0; // retry time after a failed modem off
 static os_timer_t _test_rq_time = 0;
+static hibernate_mode_e _mode = HIBERNATE_MODE_TEMPORARY; // RAM only
 
 static u16 _off_min = HIBERNATE_OFF_DEF; // sleep period
 static u16 _on_min  = HIBERNATE_ON_DEF;  // awake period
 
 static os_timer_t _rq_time = 0;
+static u32 _rq_grace = 0;
 static os_timer_t _on_deadline = 0;
 
 static bool _minutes_valid(u16 off_min, u16 on_min)
@@ -151,8 +154,8 @@ static bool _power_check_window(void)
         wdog_task_feed_current(); // the comm task is running this check
         OS_DELAY(10);
 
-        if (! _active)
-        {   // a command ended the hibernation during the check
+        if (! _active || _rq || _test_rq)
+        {   // a command ended the hibernation or requested a new entry
             wake = true;
             break;
         }
@@ -223,14 +226,16 @@ static void _off_period(void)
     power_resume();
     if (gps_was_on)
         gps_io_pwr(ON);
-    ble_resume();
+    ble_wakeup_uart(); // restore the UART while the scheduler is still suspended
     adc_resume();
+    adc_read_sync(); // valid readings before power_task() runs again
     if (modem_main_state() == MODEM_MAIN_STATE_OFF)
         modem_main_rq_state(MODEM_MAIN_STATE_NET_OK);
 
     _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
 
     OS_TASK_RESUME_ALL();
+    ble_resume(); // send WAKEUP to the module
 
     LOG_WARNING("resume, ON %d min, OFF %d min", _on_min, _off_min);
 }
@@ -242,6 +247,10 @@ static void _end(void)
     _active = false;
     _rq = false;
     _rq_own = false;
+    _test_rq = false;
+    _want_off = false;
+    _off_retry = 0;
+    _mode = HIBERNATE_MODE_TEMPORARY;
     _state_save(false);
 
     lpm_wakeup_timer_stop();
@@ -272,8 +281,9 @@ bool hibernate_resume(void)
     return (_active);
 }
 
-bool hibernate_request(u16 off_min, u16 on_min)
-{   // 0 keeps the current value, any other value must be in range
+bool hibernate_request(u16 off_min, u16 on_min, u8 mode, u32 reply_grace_ms)
+{   // 0 keeps the current value, any other value must be in range;
+    // mode HIBERNATE_MODE_KEEP keeps the current mode
     if ((off_min != 0)
      && ((off_min < HIBERNATE_OFF_MIN) || (off_min > HIBERNATE_OFF_MAX)))
         return (false);
@@ -282,17 +292,32 @@ bool hibernate_request(u16 off_min, u16 on_min)
      && ((on_min < HIBERNATE_ON_MIN) || (on_min > HIBERNATE_ON_MAX)))
         return (false);
 
+    if ((mode != HIBERNATE_MODE_KEEP) && (mode > HIBERNATE_MODE_FIXED))
+        return (false);
+
     if (off_min != 0)
         _off_min = off_min;
 
     if (on_min != 0)
         _on_min = on_min;
 
+    if (mode != HIBERNATE_MODE_KEEP)
+        _mode = (hibernate_mode_e)mode;
+
     _rq = true;
     _rq_own = true;
     _rq_time = os_timer_get();
-    LOG_WARNING("requested, ON %d min, OFF %d min", _on_min, _off_min);
+    _rq_grace = reply_grace_ms;
+    LOG_WARNING("requested, OFF %d min, ON %d min, mode %d",
+        _off_min, _on_min, _mode);
     return (true);
+}
+
+void hibernate_off(void)
+{   // switch the hibernate mode off: cancel a request and end the cycle
+    LOG_WARNING("off");
+    _end();
+    _rq_own = true; // the HIBERNATE=0 command itself does not end it again
 }
 
 void hibernate_command(void)
@@ -305,6 +330,9 @@ void hibernate_command(void)
 
     if (! _active)
         return; // a pending request is postponed, not cancelled
+
+    if (_mode == HIBERNATE_MODE_FIXED)
+        return; // only a HIBERNATE command changes or stops a fixed mode
 
     _end();
 }
@@ -322,12 +350,13 @@ void hibernate_task(void)
         _rq = false;
         _active = true;
         _state_save(true);
-        _on_deadline = now; // no ON period: enter OFF now
+        _want_off = true;
+        _off_retry = 0;
         LOG_WARNING("test OFF for %d min", _off_min);
     }
     else if (_rq)
     {
-        if (now < _rq_time + _REPLY_GRACE)
+        if (now < _rq_time + _rq_grace)
             return; // let the command reply go out first
 
         if (_key_active())
@@ -336,8 +365,10 @@ void hibernate_task(void)
         _rq = false;
         _active = true;
         _state_save(true);
-        _on_deadline = now + _on_min * 60 * OS_TIMER_SECOND;
-        LOG_WARNING("start, ON %d min, OFF %d min", _on_min, _off_min);
+        _want_off = true;     // hibernate part first after the reply
+        _off_retry = 0;
+        LOG_WARNING("start, OFF %d min, ON %d min, mode %d",
+            _off_min, _on_min, _mode);
     }
 
     if (! _active)
@@ -349,14 +380,29 @@ void hibernate_task(void)
         return;
     }
 
-    if (now < _on_deadline)
-        return; // ON period still running
+    if (! _want_off)
+    {
+        if (now < _on_deadline)
+            return; // ON period still running
+
+        if (_mode == HIBERNATE_MODE_ONESHOT)
+        {   // one OFF/ON cycle is complete
+            LOG_WARNING("one shot done");
+            _end();
+            return;
+        }
+
+        _want_off = true;
+    }
+
+    if (now < _off_retry)
+        return; // wait for the modem off retry
 
     LOG_WARNING("OFF for %d min", _off_min);
 
     if (! _modem_off())
     {   // power the modem down first, try again in a moment
-        _on_deadline = os_timer_get() + _MODEM_OFF_RETRY;
+        _off_retry = os_timer_get() + _MODEM_OFF_RETRY;
         return;
     }
 
@@ -366,6 +412,7 @@ void hibernate_task(void)
         return;
     }
 
+    _want_off = false;
     _off_period();
 }
 

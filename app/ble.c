@@ -11,6 +11,7 @@ LOG_DEF("BLE");
 #define _BUF_SIZE TTY_BUF_SIZE
 
 #define _SUSPEND_CMD "SUSPEND" // module low power command (hibernate)
+#define _WAKEUP_CMD  "WAKEUP"  // module wakeup command (hibernate resume)
 
 static tty_parse_callback_t _rx_callback = NULL;
 
@@ -143,7 +144,7 @@ static bool _process_response(char *data, size_t len)
     }
     else
     {
-        LOG_INFO("BLE: %s", data);
+        LOG_INFO("unknown: %s", data);
     }
     return (true);
 }
@@ -329,9 +330,17 @@ void ble_suspend(void)
     HW_BLE_UART_SLEEP;
 }
 
-void ble_resume(void)
-{   // Undo ble_suspend() when the unit keeps running.
+void ble_wakeup_uart(void)
+{   // Restore the UART after ble_suspend() without blocking; the hibernate
+    // wakeup path calls this while the scheduler is still suspended.
     HW_BLE_UART_WAKEUP;
+}
+
+void ble_resume(void)
+{   // Undo ble_suspend(): wake the module, like SUSPEND did on the sleep
+    // side. Needs the scheduler running (ble_cmd() delays).
+    HW_BLE_UART_WAKEUP;
+    ble_cmd(_WAKEUP_CMD);
 }
 
 void ble_send(const void *buf, size_t count)
@@ -381,7 +390,7 @@ void ble_task(void)
                 }
                 else if (_rx_callback != NULL)
                 {
-                    LOG_INFO("BLE: %s", _rx_buf);
+                    LOG_INFO("rx: %s", _rx_buf);
 
                     if (_connected)
                         _rx_callback(_rx_buf);
