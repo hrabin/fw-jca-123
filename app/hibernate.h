@@ -11,7 +11,8 @@
 // going active, ends the hibernation.
 //
 // Both periods are in minutes and may be changed by the command
-// HIBERNATE=<off>,<on>; the limits below are enforced there.
+// HIBERNATE=<off>[,<on>] (the ON time defaults to 10 min when omitted); the
+// limits below are enforced there.
 
 #define HIBERNATE_OFF_DEF   (4 * 60)        // [min]
 #define HIBERNATE_ON_DEF    (10)            // [min]
@@ -29,6 +30,11 @@
 bool hibernate_init(void);
 void hibernate_task(void);
 bool hibernate_resume(void);   // true when the boot continues a hibernation
+
+// Test entry: enter the OFF period immediately, without the reply grace and
+// the ON period of a normal cycle. Uses the current periods and saves the
+// cycle state, so the wake-up reset resumes hibernate normally.
+void hibernate_enter_now(void);
 
 // Request to enter hibernate mode after the current command reply is sent.
 // The periods are in minutes; 0 keeps the current value. Returns false when a

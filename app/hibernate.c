@@ -87,6 +87,7 @@ static const hold_t _HOLD[] = {
     {LPM_PORT_A,  4, LPM_PULL_DOWN}, // PWR_BAT_TEST, no battery load
     {LPM_PORT_C,  9, LPM_PULL_UP},   // BLE_PWRC, module disabled
     {LPM_PORT_C,  8, LPM_PULL_DOWN}, // BLE_RST, module held in reset
+    {LPM_PORT_C,  5, LPM_PULL_UP},   // USART1_RX / WKUP5, idle high + wake source
 };
 
 static void _pin_hold(bool enable)
@@ -142,6 +143,36 @@ static bool _modem_off(void)
 
     LOG_ERROR("modem stayed on, retry");
     return (false);
+}
+
+static bool _wakeup_arm(void)
+{
+    if (! lpm_wakeup_timer_set((u32)_off_min * 60))
+    {   // no wakeup possible, do not power down
+        LOG_ERROR("wakeup timer failed, stay ON");
+        return (false);
+    }
+    return (true);
+}
+
+static void _shutdown(void)
+{
+    LOG_DEBUG("SUSPEND");
+    ble_suspend(); // module to sleep + TX parked high
+
+    // no task may touch a powered down peripheral before the mode is entered
+    vTaskSuspendAll();
+    _power_down();
+    _pin_hold(true);
+    lpm_wkup_pin_enable(); // USART1_RX activity wakes the unit with a reset
+    lpm_shutdown(); // the RTC wakeup timer or WKUP5 wakes the unit with a reset
+    (void) xTaskResumeAll();
+
+    // unreachable unless Shutdown mode failed
+    lpm_wkup_pin_disable();
+    _pin_hold(false);
+    ble_resume();
+    lpm_wakeup_timer_stop();
 }
 
 static void _end(void)
@@ -257,27 +288,37 @@ void hibernate_task(void)
         return;
     }
 
-    if (! lpm_wakeup_timer_set((u32)_off_min * 60))
-    {   // no wakeup possible, do not power down
-        LOG_ERROR("wakeup timer failed, stay ON");
-
+    if (! _wakeup_arm())
+    {
         _end();
         return;
     }
 
-    LOG_DEBUG("SUSPEND");
-    ble_suspend(); // module to sleep + TX parked high
+    _shutdown();
+    _end();
+}
 
-    // no task may touch a powered down peripheral before the mode is entered
-    vTaskSuspendAll();
-    _power_down();
-    _pin_hold(true);
-    lpm_shutdown(); // the RTC wakes the unit with a reset
-    (void) xTaskResumeAll();
+void hibernate_enter_now(void)
+{   // test entry: same power-down as hibernate_task(), without the reply
+    // grace and the ON period
+    LOG_WARNING("test OFF for %d min", _off_min);
 
-    // unreachable unless Shutdown mode failed
-    _pin_hold(false);
-    ble_resume();
-    lpm_wakeup_timer_stop();
+    _active = true;
+    _state_save(true);
+
+    if (! _modem_off())
+    {
+        LOG_ERROR("LPM test: modem stayed on");
+        _end();
+        return;
+    }
+
+    if (! _wakeup_arm())
+    {
+        _end();
+        return;
+    }
+
+    _shutdown();
     _end();
 }

@@ -40,7 +40,7 @@ LOG_DEF("CMD");
     _CMD("CFG",       _cmd_cfg,       _cmd_cfg_set, 0, ACCESS_USER,    "CFG=<n>[,\"value\"]"), \
     _CMD("GPS",       _cmd_gps,       _cmd_gps_set, 0, ACCESS_USER,    "get GPS coordinates"), \
     _CMD("HELP",      _cmd_help,      NULL,         0, ACCESS_NONE,    "Show this help text"), \
-    _CMD("HIBERNATE", _cmd_hibernate, _cmd_hibernate_set, 0, ACCESS_ADMIN, "enter low power mode [=<off>,<on> min]"), \
+    _CMD("HIBERNATE", _cmd_hibernate, _cmd_hibernate_set, 0, ACCESS_ADMIN, "enter low power mode [=<off>[,<on>] min]"), \
     _CMD("IO",        _cmd_io,        NULL,         0, ACCESS_USER,    "get IO state"), \
     _CMD("LOCK",      _cmd_lock,      NULL,         0, ACCESS_USER,    "lock pulse"), \
     _CMD("MEM",       _cmd_mem,       _cmd_mem_set, 0, ACCESS_USER,    "Get event memory"), \
@@ -153,6 +153,20 @@ static bool _cmd_dbg(buf_t *result, const struct _cmd_t *cmd,  const char **ppte
 
     case 60: uart4_init(9600); break;
     case 61: uart4_init(115200); break;
+
+    case 70: // enter hibernate LPM immediately, the reply is not sent
+        hibernate_enter_now();
+        break;
+
+    case 71: // power the modem down for the current measurement
+        if (! modem_main_power_off())
+            LOG_ERROR("modem did not power down");
+        break;
+
+    case 72: // switch the GNSS receiver off and keep it off
+        gps_sleep_enable(true);
+        gps_suspend();
+        break;
 
     default:
             break;
@@ -534,14 +548,20 @@ static bool _cmd_hibernate(buf_t *result, const cmd_t *cmd, access_t *access)
 }
 
 static bool _cmd_hibernate_set(buf_t *result, const cmd_t *cmd, const char **pptext, access_t *access)
-{   // HIBERNATE=<minutes off>,<minutes on>
-    cmd_int_t off, on;
+{   // HIBERNATE=<minutes off>[,<minutes on>], the ON time defaults to 10 min
+    cmd_int_t off, on = HIBERNATE_ON_DEF;
 
-    if (! cmd_fetch_num(&off, pptext)
-     || ! cmd_fetch_separator(pptext)
-     || ! cmd_fetch_num(&on, pptext))
+    if (! cmd_fetch_num(&off, pptext))
     {
         return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+    }
+
+    if (cmd_fetch_separator(pptext))
+    {
+        if (! cmd_fetch_num(&on, pptext))
+        {
+            return (cmd_error(result, CMD_ERR_MSG_INVALID_PARAM));
+        }
     }
 
     if ((off < HIBERNATE_OFF_MIN) || (off > HIBERNATE_OFF_MAX)
