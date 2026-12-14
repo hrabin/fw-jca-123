@@ -1,17 +1,22 @@
 #include "common.h"
 #include "hardware.h"
 #include "hibernate.h"
+#include "adc.h"
 #include "ble.h"
+#include "gps.h"
 #include "gps_io.h"
 #include "lpm.h"
 #include "modem_main.h"
 #include "power.h"
+#include "sys.h"
+#include "wd.h"
 #include "log.h"
 
 LOG_DEF("HIB");
 
-// The hibernate state must survive the wake-up reset, so it is kept in the
-// backup domain words provided by the low power driver.
+// The hibernate state must survive a real reset (watchdog, power cycle), so
+// it is kept in the backup domain words provided by the low power driver.
+// Stop wakeups keep the RAM and the same state in place.
 #define _BKP_ACTIVE 0                 // magic while a cycle is running
 #define _BKP_TIMES  1                 // off in the high half, on in the low half
 #define _BKP_MAGIC  0x48494245UL      // "HIBE"
@@ -22,6 +27,7 @@ LOG_DEF("HIB");
 static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
 static bool _rq_own = false;   // request was made by the last command
+static bool _entering = false; // OFF entry in progress from DBG=70
 
 static u16 _off_min = HIBERNATE_OFF_DEF; // sleep period
 static u16 _on_min  = HIBERNATE_ON_DEF;  // awake period
@@ -66,52 +72,13 @@ static bool _key_active(void)
     return (HW_KEY_IN ? true : false);
 }
 
-// Pin state that must survive Shutdown. The GPIO configuration is lost when
-// the mode is entered, so only these pulls keep an enable input from floating:
-// an external regulator switched on by a floating enable costs far more than
-// the whole sleep.
-typedef struct {
-    lpm_port_e port;
-    u8 pin;
-    lpm_pull_e pull;
-} hold_t;
-
-static const hold_t _HOLD[] = {
-    // PB4 (GNSS_ON) is missing on purpose: the PWR pull registers provide no
-    // pull-down for it, so the GNSS switch cannot be held off by firmware.
-    // PA3 (BAT_ENA) is not here either: its level depends on the battery
-    // state, so it is set in _power_down().
-    {LPM_PORT_B, 12, LPM_PULL_DOWN}, // LTE_OE, modem level shifters off
-    {LPM_PORT_B, 14, LPM_PULL_UP},   // CAN_SHDN, transceiver in shutdown
-    {LPM_PORT_C,  0, LPM_PULL_DOWN}, // PWR_BAT_CHARGE, no charging
-    {LPM_PORT_A,  4, LPM_PULL_DOWN}, // PWR_BAT_TEST, no battery load
-    {LPM_PORT_C,  9, LPM_PULL_UP},   // BLE_PWRC, module disabled
-    {LPM_PORT_C,  8, LPM_PULL_DOWN}, // BLE_RST, module held in reset
-    {LPM_PORT_C,  5, LPM_PULL_UP},   // USART1_RX / WKUP5, idle high + wake source
-};
-
-static void _pin_hold(bool enable)
-{
-    u16 i;
-
-    if (! enable)
-    {
-        lpm_pull_clear_all();
-        return;
-    }
-
-    for (i=0; i<sizeof(_HOLD)/sizeof(_HOLD[0]); i++)
-        lpm_pull_set(_HOLD[i].port, _HOLD[i].pin, _HOLD[i].pull);
-}
-
 static void _power_down(void)
-{   // everything switchable except the CPU and the RTC
+{   // everything switchable except the CPU, SRAM and the RTC. In Stop mode
+    // the GPIO configuration and output levels are retained.
     gps_io_pwr(OFF);
 
-    // the module is enabled by PWRC low (see ble_init()), so HIGH turns it
-    // off; RST is kept asserted while it is off
-    HW_BLE_PWRC_HI;
-    HW_BLE_RST_LOW;
+    // the module stays powered and was put to sleep by ble_suspend(); do not
+    // assert its reset, the state must survive for ble_resume()
 
     HW_CAN_SHDN_HI; // high is the shutdown state, see can_init()
 
@@ -123,13 +90,8 @@ static void _power_down(void)
     HW_UNLOCK_OUT_OFF;
     HW_LED_OFF;
 
-    HW_PWR_BAT_CHARGE_OFF;
-    HW_PWR_BAT_TEST_OFF;
-
-    // the battery switch is left to the power task decision: the pull keeps
-    // that state while Shutdown has no GPIO output (PA3, R19 is DNP)
-    lpm_pull_set(LPM_PORT_A, 3, power_bat_connected()
-        ? LPM_PULL_UP : LPM_PULL_DOWN);
+    power_suspend(); // no battery charging or test load
+    adc_suspend();   // the ADC would keep drawing in Stop
 }
 
 static bool _modem_off(void)
@@ -147,7 +109,9 @@ static bool _modem_off(void)
 
 static bool _wakeup_arm(void)
 {
-    if (! lpm_wakeup_timer_set((u32)_off_min * 60))
+    // 1 s periodic RTC ticks: they feed the hardware watchdog during Stop
+    // and count the elapsed OFF time; the OFF loop stops after _off_min.
+    if (! lpm_wakeup_timer_set(1))
     {   // no wakeup possible, do not power down
         LOG_ERROR("wakeup timer failed, stay ON");
         return (false);
@@ -155,24 +119,55 @@ static bool _wakeup_arm(void)
     return (true);
 }
 
-static void _shutdown(void)
+static void _off_period(void)
 {
+    bool gps_was_on = gps_on();
+    u32 off_sec = (u32)_off_min * 60;
+    u32 elapsed = 0;
+
     LOG_DEBUG("SUSPEND");
     ble_suspend(); // module to sleep + TX parked high
 
     // no task may touch a powered down peripheral before the mode is entered
     vTaskSuspendAll();
     _power_down();
-    _pin_hold(true);
-    lpm_wkup_pin_enable(); // USART1_RX activity wakes the unit with a reset
-    lpm_shutdown(); // the RTC wakeup timer or WKUP5 wakes the unit with a reset
+    lpm_wake_clear();
+    lpm_stop_uart_wake_enable(); // USART1_RX activity ends the OFF period
+
+    for (;;)
+    {
+        wd_feed();
+        lpm_stop();
+
+        u32 wake = lpm_wake_get();
+
+        if (wake & LPM_WAKE_UART)
+            break;
+
+        if ((wake & LPM_WAKE_RTC) && (++elapsed >= off_sec))
+            break;
+
+        lpm_wake_clear();
+    }
+
+    lpm_wake_clear();
+    lpm_stop_uart_wake_disable();
+    lpm_wakeup_timer_stop();
+    sys_clock_restore(); // Stop left the MCU running on HSI16
+
+    power_resume();
+    if (gps_was_on)
+        gps_io_pwr(ON);
+    ble_resume();
+    adc_resume();
+    if (modem_main_state() == MODEM_MAIN_STATE_OFF)
+        modem_main_rq_state(MODEM_MAIN_STATE_NET_OK);
+
+    _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
+
     (void) xTaskResumeAll();
 
-    // unreachable unless Shutdown mode failed
-    lpm_wkup_pin_disable();
-    _pin_hold(false);
-    ble_resume();
-    lpm_wakeup_timer_stop();
+    LOG_WARNING("resume, ON %d min, OFF %d min", _on_min, _off_min);
 }
 
 static void _end(void)
@@ -253,6 +248,9 @@ void hibernate_task(void)
 {
     os_timer_t now = os_timer_get();
 
+    if (_entering)
+        return; // DBG=70 entry is doing the power down
+
     if (_rq)
     {
         if (now < _rq_time + _REPLY_GRACE)
@@ -294,8 +292,7 @@ void hibernate_task(void)
         return;
     }
 
-    _shutdown();
-    _end();
+    _off_period();
 }
 
 void hibernate_enter_now(void)
@@ -303,22 +300,28 @@ void hibernate_enter_now(void)
     // grace and the ON period
     LOG_WARNING("test OFF for %d min", _off_min);
 
+    _entering = true;
+    _rq = false;
     _active = true;
     _state_save(true);
+    // keep hibernate_task() out of the OFF path while the modem powers down
+    _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
 
     if (! _modem_off())
     {
         LOG_ERROR("LPM test: modem stayed on");
+        _entering = false;
         _end();
         return;
     }
 
     if (! _wakeup_arm())
     {
+        _entering = false;
         _end();
         return;
     }
 
-    _shutdown();
-    _end();
+    _off_period();
+    _entering = false;
 }

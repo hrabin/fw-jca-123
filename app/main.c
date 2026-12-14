@@ -302,6 +302,7 @@ int main (void)
     sys_init();
     sys_clock_config();
     sys_run();
+    reset_type = sys_get_reset();
 
     wdog_init();
     wdog_run();
@@ -339,6 +340,8 @@ int main (void)
     }
     OS_PRINTF(NL);
     OS_PRINTF(NL);
+
+    GPREG_WRITE(GPREG_WDID, 0); // consume the reset reason for the next one
 
     app_init();
 

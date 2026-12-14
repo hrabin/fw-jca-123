@@ -17,5 +17,10 @@ bool power_bat_connected(void);   // battery switch is on (cell in use)
 void power_task(void);
 bool power_batt_ok(void);
 
+// Low-power OFF period: stop the battery loads/charging and restore them
+// when the unit continues running.
+void power_suspend(void);
+void power_resume(void);
+
 #endif // POWER_H
 

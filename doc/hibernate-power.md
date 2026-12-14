@@ -1,4 +1,8 @@
-# Hibernate power consumption — analysis
+# Hibernate power consumption
+
+Hibernate is the repeating ON/OFF duty cycle: awake for the ON time, then in
+a low-power OFF period, woken by the RTC wakeup timer or by activity on
+USART1_RX.
 
 Measured on the unit at 12 V input:
 
@@ -6,20 +10,99 @@ Measured on the unit at 12 V input:
 |---|---|
 | normal run, modem active, GNSS suspended | ~15 mA |
 | same, addon module suspended with `SUSPEND` | ~9 mA |
-| hibernate (MCU in Shutdown, OFF period), before the modem fix | ~12 mA |
-| hibernate after the modem fix | **~5 mA, stable** |
+| hibernate OFF period, Shutdown mode + modem fix | ~5 mA |
+| **hibernate OFF period, Stop mode (current)** | **0.4 mA at 12 V, 0.6 mA from a 3.4 V battery** |
 
-The 10 mA peaks disappearing with the modem fix confirms that they were the
-registered module's paging; what is left is a steady load, not a radio.
+## Current low-power mode: Stop 1
 
-The MCU itself is not the problem: in Shutdown the STM32G473 draws microamps
-and the voltage regulator is disabled. 12 mA at 12 V is ~144 mW of *external*
-load, so something on the board is still switched on during the OFF period.
+The OFF period is Stop 1 mode (`PWR_CR1.LPMS = 001`), not Shutdown:
 
-The netlist used below is in `doc/jca-123.net`
-(`kicad-cli sch export netlist --format kicadsexpr`).
+- CPU stops, SRAM and register contents are retained, execution continues
+  after the wakeup at the instruction after `WFI` — no reset, no bootloader
+  pass, no backup-domain state needed for the running cycle.
+- The voltage regulator runs from the low-power regulator (main regulator
+  off). STM32G473 datasheet (VDD 3.0 V, RTC on the 32.768 kHz LSE crystal):
+  Stop 1 + RTC is ~85 µA typ at 25 °C (220 µA at 55 °C, 660 µA at 85 °C),
+  vs 0.565 µA for Shutdown + RTC. The wakeup latency is ~10 µs to run mode
+  instead of a ~270 µs reset plus a full boot.
+- GPIO configuration and output levels are kept during Stop, so all
+  powered-down pin states are simply held by the output drivers: the
+  battery switch (PA3, see below), GNSS_ON, BLE PWRC/RST, CAN_SHDN,
+  LTE_OE, battery charge/test. No PWR pull workaround is needed in Stop.
 
-## Power tree
+The STOPWUCK/HSI16 rule applies: after a Stop wakeup the hardware runs on
+HSI16 with the PLL disabled, so `sys_clock_restore()` re-arms the 48 MHz PLL
+and the peripheral clock sources before the application resumes.
+
+## What the OFF loop does
+
+```
+modem off (modem_main_power_off, confirmed AT+QPOWD)
+wakeup timer = 1 s periodic ticks (RTC_WKUP_IRQn) + USART1_RX EXTI line 5
+suspend scheduler, power down GPIOs, disable ADC, stop charge/test
+loop:
+    wd_feed()
+    lpm_stop()                    # Stop 1, WFI
+    wake flags: UART -> leave OFF, RTC -> ++elapsed
+    until elapsed >= off_min * 60 s
+restore 48 MHz clock, power state, GNSS power if it was on, BLE UART, ADC
+request modem NET_OK; ON period starts (deadline from the wake time)
+```
+
+- **1 s RTC ticks feed the hardware watchdog.** The IWDG is started at boot
+  (LSI/256, RLR 300, ~2.4 s typical) and its FLASH_OPTR production bit
+  `IWDG_STOP` is 1 (counter keeps running in Stop). Without feeding, the
+  IWDG would reset the unit ~2.4 s into the OFF period. Each 1 s tick wakes
+  the CPU briefly, `wd_feed()` reloads the IWDG and the loop suspends
+  again. A stalled wakeup (RTC not firing) therefore still ends in a
+  watchdog reset instead of a dead unit.
+- The RTC_WKUP_IRQHandler enables backup-domain access (`PWR_CR1.DBP`)
+  around the `WUTF` clear — without it the clear is ignored and the
+  interrupt stays asserted.
+- **USART1_RX (PC5) ends the OFF period early.** In Stop the line is PC5 /
+  EXTI line 5 falling edge with a GPIO pull-up (WKUP5 is a
+  Standby/Shutdown function, not used in Stop). The byte that generates the
+  edge is lost while the CPU wakes; the host must repeat it (e.g. `VER`
+  sent during OFF produced the reply after the wake).
+- ADC: the ADC left enabled would keep drawing in Stop; `adc_suspend()`
+  stops conversion, disables the ADC and internal regulator and puts it in
+  deep power-down. `adc_resume()` reinitializes it (calibration polled,
+  no scheduler dependency) — with the sleep current down at 0.4 mA the ADC
+  supply would be a noticeable share without this.
+- Battery charge and battery test are forced off for the OFF period and
+  restored after wake (`power_suspend()`/`power_resume()`).
+
+## What is still powered in Stop
+
+Everything with a permanent supply remains connected; only the firmware
+controlled enables are off:
+
+- **Modem BG95 (MOD2)** on `V_LTE`: powered off by `AT+QPOWD=1` before
+  Stop; wake re-runs `PWRKEY` and the modem state machine (`NET OK` ~9 s).
+  This was the original 5 mA: `_hw_off()` used a nolock AT path whose
+  wakeup was commented out while the task kept the module asleep, so the
+  power-down command was lost. `modem_main_power_off()` now takes the AT
+  lock, sends the command and only reports success when the module
+  confirms.
+- **Addon BLE module** on J3.9 (VCC through L9, never switched):
+  `SUSPEND` stops its radios and parks UART4 TX high (pull-up), which keeps
+  it asleep.
+- **GNSS LC86L** on `GNSS_VCC` via IC4 (TPS22917, enabled by PB4): held off
+  by driving GNSS_ON low. In Stop the pin keeps its driven level, so the
+  missing external pull-down on PB4 no longer lets the receiver float on.
+- **Battery switch** PA3 (BAT_ENA, active high → Q3 → Q2 → cell to V_LTE):
+  held by its driven output level. When the cell is connected it stays
+  connected through the OFF period and serves as backup when the 12 V
+  supply drops; when `power.c` disconnected an empty cell, PA3 stays low.
+- **W25Q128 flash and LIS2DH12 accelerometer** remain on VCC; their chip
+  selects keep the driven state in Stop (no floating selects as there were
+  in Shutdown).
+- **Converter / LDO quiescent** (IC1 LMR38020 ~70 µA on the 3.9 V rail,
+  IC2 TPS7A0533 ~1 µA) and the MCU Stop 1 + RTC (~85 µA class at 25 °C at
+  VCC, plus the 1 s wake duty) form the remaining baseline of the 0.4 mA at
+  12 V / 0.6 mA at 3.4 V.
+
+## Power tree (for reference)
 
 ```
 V+ (12 V input) ── IC1 LMR38020 buck ── V_HSW (siren rail, IC11)
@@ -30,174 +113,45 @@ VCC ── IC10/IC9 TXB0304 level shifters ── modem UART (enabled by LTE_OE)
 VCC ── L9 ── J3.9 (addon module supply, always on)
 ```
 
-Nets from the netlist: `V_LTE` (MOD2 pins 32/33/52/53), `VCC` (IC5, IC6, IC7,
-IC12, IC4 IN, level shifters), `GNSS_ON` → IC4.3 (TPS22917 ON),
-`/main/GNSS_VCC` (MOD1.4), `CAN_SHDN` → RN3 → IC12.5/8.
+Nets from the netlist in `doc/jca-123.net`: `V_LTE` (MOD2 pins
+32/33/52/53), `VCC` (IC5, IC6, IC7, IC12, IC4 IN, level shifters),
+`GNSS_ON` → IC4.3, `/main/GNSS_VCC` (MOD1.4), `CAN_SHDN` → RN3 → IC12.5/8.
 
-Two things follow: the modem and the addon module are **always powered** (no
-load switch), and the only loads firmware can really switch off are GNSS
-(via IC4), the charger/battery test, the siren/lock drivers, CAN and the
-level shifters.
+## History: the Shutdown era
 
-## What Shutdown changes
+Hibernate originally used Shutdown mode. The investigation that track is
+described here briefly; it explains why some hardware notes remain:
 
-On entering Shutdown the GPIO configuration is lost; the HAL states that the
-I/Os are then "either with a pull-up or pull-down or kept in analog state".
-Only the `PWR_PUCRx/PDCRx` configuration survives, and only with
-`PWR_CR3.APC` set. Every "off" state that was created by driving a pin is
-therefore lost unless a pull holds it: the pin floats for the whole OFF
-period.
+- On entering Shutdown the GPIO configuration is lost; only `PWR_PUCRx/PDCRx`
+  pulls with `PWR_CR3.APC` set survive. Every pin whose "off" state came
+  from a driven level floated for the whole OFF period.
+- Findings and fixes kept from that phase:
+  - `CAN_SHDN` was driven low (transceiver enabled); changed to high
+    (`can_init()` shutdown state).
+  - PA3 (battery switch) floated and Q3/Q2 dropped the cell exactly when
+    the backup was needed; it was held by a PWR pull following
+    `power_bat_connected()` (R19 on `PWR_BAT_ON` is DNP).
+  - `FLASH_CS`/`ACCL_CS` floated; PB4 (GNSS_ON) has no PWR pull-down at all
+    (a board-level pull-down would have been needed). Neither matters in
+    Stop because GPIO levels are retained.
+  - The modem power-down fix above reduced Shutdown sleep current from
+    ~12 mA to ~5 mA; the switch to Stop mode brought it to 0.4 mA, and the
+    remaining Shutdown suspects (floating GNSS enable, always-powered addon
+    module supply on L9) no longer apply to the stopped MCU's pins.
 
-## What the remaining 5 mA is not: IC1
+## Notes and caveats
 
-IC1 (LMR38020) is the main supply: `V+` (12 V) -> IC1 -> `VCC_3V9_1` (3.9 V)
--> L3 -> `V4` -> IC3 ideal diode -> `V_LTE` -> IC2 LDO -> `VCC` (3.3 V). Its
-EN pin is tied to `V+`, so it is always enabled, also during the sleep — but
-its own draw cannot explain 5 mA:
-
-- feedback divider R1 (2M2) || R2 (100k) over R6 (33k) = 95.7k / 33k; with the
-  1.0 V reference that gives exactly 3.90 V, matching the net name
-  `VCC_3V9_1`. Divider current: **30 µA** at 3.9 V.
-- converter quiescent current: ~40 µA class (check the LMR38020 datasheet for
-  the exact value used in PFM at light load).
-
-Together that is ~70 µA on the 3.9 V rail, i.e. **~0.2 mA at 12 V** worst case
-— about 4 % of the measured 5 mA.
-
-5 mA at 12 V is 60 mW, which is ~15 mA at 3.9 V. So a real load sits behind
-IC1, on the 3.9 V / 3.3 V rails. At light load a buck in PFM either delivers
-that load (input current scales with it) or, if it were the converter itself,
-the current would not scale with the 3.9 V rail at all — lifting L3 separates
-the two cases cleanly.
-
-## Confirmed cause: the modem never powered down
-
-`modem/modem_main.c: _hw_off()` sent `AT+QPOWD=1` with
-`modem_at_ok_cmd_nolock()`, and the wakeup call in that path is commented out
-(`modem_at.c:92`). `modem_main_task()` puts the modem to sleep after every
-pass (DTR high, `AT+QSCLK=1`), so the power-down command was written into a
-sleeping module, which ignores RX data. The 10 s AT timeout expired, the code
-retried and then switched the level shifters and the UART clock off anyway.
-
-The log proved it before the fix:
-
-```
- 91045 W(HIB): OFF for 10 min
-102145 W(HIB): OFF for 10 min      <- 11.1 s later = 10 s timeout + 1 s retry
-102145 D1(HIB): SUSPEND
-```
-
-The modem stayed registered for the whole OFF period. A registered
-NB-IoT/LTE module in DRX draws a few mA with periodic paging bursts — which
-is exactly the 5 mA with peaks above 10 mA that was measured. It also means
-`MODEM_MAIN_STATE_OFF` was a lie: it reported "off" without confirmation, and
-hibernate trusted it.
-
-Fix: `modem_main_power_off()` takes the AT lock (which drives DTR low and
-waits before sending), sends `AT+QPOWD=1`, waits for `OK`, and only then cuts
-the level shifters and reports the result. Hibernate retries once on a failure
-and logs `modem stayed on` instead of pretending.
-
-After the fix, on the unit:
-
-```
- 79.7 W(HIB): OFF for 10 min
- 79.8 D1(HIB): SUSPEND            <- 0.1 s, first attempt confirmed
-...
-256.3 W(HIB): resume, ON 1 min, OFF 10 min
-262.6 D1(MM): PWRKEY               <- !AT failed, so the modem really was off
-271.5 I(MM): NET OK
-317.6 W(HIB): OFF for 10 min
-317.7 D1(HIB): SUSPEND             <- second cycle, again first attempt
-```
-
-The `PWRKEY` line is the evidence: before the fix a resume would have found
-the modem alive and skipped the power key.
-
-## Remaining suspects
-
-### 1. GNSS switch can float on — check TP16, no firmware fix possible
-
-`GNSS_ON` (PB4) drives IC4.3, the ON input of the TPS22917 load switch.
-The net has exactly two nodes (MCU, switch) and **no pull resistor**. In
-Shutdown PB4 floats, so the switch enable is undefined and input leakage can
-take it high, which powers the LC86L (~25 mA at 3.3 V, i.e. roughly 7 mA at
-12 V). That alone would explain most of the 12 mA, and it also explains why
-hibernate is close to the 15 mA run figure — the GNSS receiver would be back
-on while only the MCU is off.
-
-Worse, firmware cannot hold it: on port B the PWR pull-down registers exist
-for PB0..PB3 and PB5..PB15 — **PB4 has only a pull-up**. So this needs a
-hardware change: 100 kΩ from PB4 (or IC4 pin 3) to GND.
-
-The LC86L draws ~25 mA at 3.3 V when tracking (~7 mA at 12 V), so a GNSS that
-was switched on again would account for most of a 5 mA reading; it is also the
-reason the sleep current is not reproducible — the floating enable decides per
-power cycle.
-
-### 2. CAN transceiver was driven into normal mode (fixed)
-
-`can_init()` drives `HW_CAN_SHDN` **high** as the shutdown state, but
-`_power_down()` set it **low** — the opposite, i.e. the MAX33040 was enabled
-right before sleeping, on a terminated bus. Changed to `HW_CAN_SHDN_HI`, and
-the pin is now held high by the PWR pull-up.
-
-### 3. Addon module is still powered
-
-J3.9 is fed from VCC through L9, so `SUSPEND` puts the module to sleep but
-does not remove its supply. Its own reply says "radios off; activity on the
-wired uart wakes and restarts it", so any activity on UART4 TX wakes it again.
-The line is parked high with a PWR pull-up (weak, tens of kΩ); if the module's
-RX is pulled down (or has a low input threshold), the weak pull may not hold
-it, the module sees activity and restarts. A 10 kΩ pull-up on the module RX
-would make it robust.
-
-Also unresolved: `HW_BLE_PWRC` polarity. `ble_init()` and `ble_cmd()` show
-the module answers while PWRC is low, so high is treated as "disabled" now;
-if that is wrong it keeps the module enabled through the sleep.
-
-### 4. Converter quiescent (standing baseline)
-
-IC1 and IC2 keep their quiescent current with no load: ~70 µA on the 3.9 V rail
-for IC1 (see above), ~1 µA for the TPS7A0533. That is the floor for a good
-measurement — well under 1 mA.
-
-## Measurement plan
-
-With a meter on the 12 V feed, during the OFF window only (not averaged over
-the ON period):
-
-1. **Split IC1 from the board:** lift one side of L3 (the ferrite between
-   `VCC_3V9_1` and `V4`). If the input current falls to <1 mA, IC1 is innocent
-   and the load is downstream. If it stays at 5 mA, the converter itself is the
-   load and the LMR38020 needs a closer look (part marking, PFM behaviour).
-2. **GNSS:** `GNSS_VCC` at TP16. 0 V = off. ~3.3 V = the receiver is running;
-   then tie PB4 to GND (10 kΩ) and re-measure — the drop is the GNSS share,
-   and the permanent fix is that pulldown.
-3. **Addon module:** lift L9 (its supply from VCC) and re-measure. Also worth
-   checking whether the module is really asleep: `SUSPEND` stops its radios,
-   its supply is not switched.
-4. **Small stuff** (µA, not the 5 mA): `FLASH_CS` and `ACCL_CS` have no
-   pull-ups either, so both chips see a floating select in Shutdown.
-
-## Firmware changes (not committed)
-
-- `sdk/drv_g4/lpm.{c,h}`: `lpm_pull_set(port, pin, pull)` and
-  `lpm_pull_clear_all()`. A pin cannot have both pulls; the first pull set
-  enables `PWR_CR3.APC`.
-- `sdk/drv_g4/uart.c`: `uart4_sleep()` now uses `lpm_pull_set()` instead of
-  its own register writes.
-- `app/hibernate.c`: `CAN_SHDN` high (see 2), and before Shutdown the pins
-  that must not float are held: PB12 (LTE_OE) down, PB14 (CAN_SHDN) up,
-  PC0 (battery charge) down, PA4 (battery test) down, PC9 (module PWRC) up,
-  PC8 (module reset) down. PB4 is missing on purpose — see 1.
-- `app/hibernate.c` + `app/power.{c,h}`: the battery switch PA3 (BAT_ENA) is
-  held in the state the power task chose — pull-up while the cell is
-  connected (`power_bat_connected()`), pull-down while it is out. Without
-  that the pin floated in Shutdown and Q3/Q2 dropped the cell for the whole
-  OFF period, so the backup was never available when the main supply failed.
-  R19 on `PWR_BAT_ON` is DNP, hence firmware is the only hold.
-- `modem/modem_main.c`: `_hw_off()` and the new `modem_main_power_off()` wake
-  the modem before `AT+QPOWD` and report the result; hibernate uses the latter.
-
-What is still missing is the GNSS enable hold, and that one is a board change.
+- The ON period deadline is computed from the Stop wake time; while the
+  scheduler is suspended in Stop the FreeRTOS tick (`os_timer`) does not
+  advance (the hardware timer counts the OFF period in 1 s ticks instead).
+- A reset during the OFF period (watchdog fault, brown-out) is still
+  recoverable: the active cycle and the OFF/ON minutes live in backup
+  words (`BKP14`/`BKP15`) so a rebooted unit resumes the cycle after the
+  ON time expires.
+- The STM32G473's IWDG option bit `IWDG_STOP` is 1 in the ST production
+  value; the 1 s feed loop relies on the IWDG running in Stop. If a build
+  changes that option bit, the feed loop still works but the watchdog
+  would no longer catch a failed tick wake.
+- The 12 V figure includes IC1's quiescent draw; from the 3.4 V battery the
+  measured current is 0.6 mA, consistent with the 3.3 V rail load plus the
+  LDO.

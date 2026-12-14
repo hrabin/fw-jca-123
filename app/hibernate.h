@@ -5,10 +5,13 @@
 
 // Low power "hibernate" mode: the unit stays awake for the ON time and then
 // sleeps for the OFF time, repeating. During the OFF period the CPU is in
-// Shutdown mode with every switchable peripheral powered down; only the RTC
-// wakeup timer brings it back (that is a reset, so the cycle is resumed from
-// the backup domain). Any valid command received while awake, or INP_KEY
-// going active, ends the hibernation.
+// Stop mode with every switchable peripheral powered down; SRAM and the
+// application state are retained and the execution continues on wakeup. The
+// RTC wakeup timer ticks every second to feed the hardware watchdog and
+// count the OFF time; USART1_RX activity ends the OFF period early. A real
+// reset (watchdog, power cycle) resumes the cycle from the backup domain.
+// Any valid command received while awake, or INP_KEY going active, ends the
+// hibernation.
 //
 // Both periods are in minutes and may be changed by the command
 // HIBERNATE=<off>[,<on>] (the ON time defaults to 10 min when omitted); the
@@ -22,7 +25,7 @@
 #define HIBERNATE_ON_MIN    1               // [min]
 #define HIBERNATE_ON_MAX    60              // [min]
 
-// the OFF period is one RTC wakeup timer cycle, see lpm_wakeup_timer_set()
+// the OFF period is counted in seconds; one RTC wakeup timer cycle is 1 s
 #if ((HIBERNATE_OFF_MAX * 60) > 131072L) || ((HIBERNATE_OFF_MIN * 60) < 1)
   #error "HIBERNATE_OFF range does not fit the RTC wakeup timer"
 #endif

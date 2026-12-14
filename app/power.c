@@ -337,6 +337,18 @@ bool power_bat_connected(void)
     return (_batt_connected);
 }
 
+void power_suspend(void)
+{
+    HW_PWR_BAT_CHARGE_OFF;
+    HW_PWR_BAT_TEST_OFF;
+}
+
+void power_resume(void)
+{
+    if (_charging)
+        HW_PWR_BAT_CHARGE_ON;
+}
+
 bool power_batt_ok(void)
 {
     if (! _test_done)
