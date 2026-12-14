@@ -14,9 +14,10 @@ LOG_DEF("POWER");
 // 3.8V lithium backup battery
 #define V_BATT_CONNECTED  2000 // [mV]
 #define V_BATT_EMPTY      2800 // [mV]
+#define V_BATT_LOW        2900 // [mV]
 #define V_BATT_OK         3200 // [mV]
 #define V_BATT_FULL       4000 // [mV]
-#define V_BATT_DROP        400 // max drop voltage when testing
+#define V_BATT_DROP        200 // max drop voltage when testing
 
 // 12V main source
 #define V_VCC_CHARGE_EN  12600 // [mV]
@@ -62,7 +63,7 @@ static void _charging_off(void)
     LOG_DEBUGL(3, "charging OFF");
 }
 
-static void _bat_cconnect(void)
+static void _bat_connect(void)
 {
     os_timer_t now = os_timer_get();
 
@@ -198,7 +199,16 @@ bool power_status(void)
 
 bool power_error(void)
 {
-    bool power_error = (analog_v4_mv() < 3000) ? true : false;
+    bool power_error = false;
+
+    if (power_bat_status() == false)
+    {   // running with no battery (or unusable)
+        if (analog_v4_mv() < 3000)
+        {   // no input power, maybe running from other source like debugger
+            power_error = true;
+        }
+    }
+
     system_int_state_update(SYSTEM_INT_POWER_ERROR, power_error);
     return (power_error);
 }
@@ -276,6 +286,7 @@ void power_task (void)
                 }
             }
         }
+        system_int_state_update(SYSTEM_INT_BATT_LOW, voltage_batt < V_BATT_LOW);
         _batt_test();
     }
     else
@@ -283,7 +294,7 @@ void power_task (void)
         if ((voltage_batt > V_BATT_CONNECTED + V_HISTERESIS)
           && (_power_ok))
         {
-            _bat_cconnect();
+            _bat_connect();
         }
     }
 
