@@ -145,6 +145,11 @@ void event_set_cnt(event_cnt_t cnt)
     _event_cnt = cnt;
 }
 
+event_cnt_t event_cnt_get(void)
+{
+    return (_event_cnt);
+}
+
 bool event_valid(event_t *e)
 {
     if (! rtc_valid(&e->time))

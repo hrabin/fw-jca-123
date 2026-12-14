@@ -3,6 +3,7 @@
 #include "hibernate.h"
 #include "adc.h"
 #include "ble.h"
+#include "event.h"
 #include "gps.h"
 #include "gps_io.h"
 #include "lpm.h"
@@ -10,6 +11,7 @@
 #include "power.h"
 #include "sys.h"
 #include "wd.h"
+#include "wdog.h"
 #include "log.h"
 
 LOG_DEF("HIB");
@@ -24,6 +26,8 @@ LOG_DEF("HIB");
 #define _REPLY_GRACE      (10 * OS_TIMER_SECOND) // reply must leave first
 #define _TEST_REPLY_GRACE (100 * OS_TIMER_MS)    // let the DBG=70 reply drain
 #define _MODEM_OFF_RETRY  (1 * OS_TIMER_SECOND)  // retry period of the modem off
+#define _POWER_CHECK_PERIOD 60                   // [s] RTC ticks (1 minute)
+#define _POWER_CHECK_TM (1200 * OS_TIMER_MS)     // awake window for the check
 
 static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
@@ -121,6 +125,57 @@ static bool _wakeup_arm(void)
     return (true);
 }
 
+static bool _power_check_window(void)
+{   // Short awake window inside the OFF period: restore clock and ADC, let
+    // the tasks run so power_task() samples the fresh ADC reading, and
+    // report whether a new event was created. Returns with the scheduler
+    // suspended again; the caller either re-enters Stop or ends the OFF
+    // period. On the wake path the clock and ADC stay restored for the
+    // normal resume code.
+    event_cnt_t ev = event_cnt_get();
+    bool wake = false;
+
+    lpm_stop_uart_wake_disable(); // normal UART handles RX while awake
+    sys_clock_restore(); // Stop left the MCU on HSI16
+    adc_resume();
+    adc_read_sync(); // fresh values before power_task() can run
+
+    OS_TASK_RESUME_ALL();
+
+    LOG_DEBUGL(LOG_SELECT_SLEEP, "power check");
+
+    os_timer_t deadline = os_timer_get() + _POWER_CHECK_TM;
+    while (os_timer_get() < deadline)
+    {
+        wd_feed();
+        wdog_task_feed_current(); // the comm task is running this check
+        OS_DELAY(10);
+
+        if (! _active)
+        {   // a command ended the hibernation during the check
+            wake = true;
+            break;
+        }
+
+        if (event_cnt_get() != ev)
+        {   // e.g. power_task() reported a power/battery event
+            wake = true;
+            break;
+        }
+    }
+
+    OS_TASK_SUSPEND_ALL();
+
+    if (! wake)
+    {   // no event: back to the powered down OFF state
+        _power_down();
+        lpm_stop_uart_wake_enable();
+        lpm_wake_clear();
+    }
+
+    return (wake);
+}
+
 static void _off_period(void)
 {
     bool gps_was_on = gps_on();
@@ -131,7 +186,7 @@ static void _off_period(void)
     ble_suspend(); // module to sleep + TX parked high
 
     // no task may touch a powered down peripheral before the mode is entered
-    vTaskSuspendAll();
+    OS_TASK_SUSPEND_ALL();
     _power_down();
     lpm_wake_clear();
     lpm_stop_uart_wake_enable(); // USART1_RX activity ends the OFF period
@@ -139,6 +194,7 @@ static void _off_period(void)
     for (;;)
     {
         wd_feed();
+        lpm_wake_clear();
         lpm_stop();
 
         u32 wake = lpm_wake_get();
@@ -146,10 +202,17 @@ static void _off_period(void)
         if (wake & LPM_WAKE_UART)
             break;
 
-        if ((wake & LPM_WAKE_RTC) && (++elapsed >= off_sec))
-            break;
+        if (wake & LPM_WAKE_RTC)
+        {
+            if (++elapsed >= off_sec)
+                break;
 
-        lpm_wake_clear();
+            if ((elapsed % _POWER_CHECK_PERIOD) == 0)
+            {
+                if (_power_check_window())
+                    break; // new event: run the ON period, stay in hibernate
+            }
+        }
     }
 
     lpm_wake_clear();
@@ -167,7 +230,7 @@ static void _off_period(void)
 
     _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
 
-    (void) xTaskResumeAll();
+    OS_TASK_RESUME_ALL();
 
     LOG_WARNING("resume, ON %d min, OFF %d min", _on_min, _off_min);
 }

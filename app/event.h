@@ -118,6 +118,7 @@ typedef struct
 
 bool event_init(void);
 void event_set_cnt(event_cnt_t cnt);
+event_cnt_t event_cnt_get(void); // number of events created so far
 bool event_valid(event_t *e);
 const ascii *event_channel_name(event_channel_e ch);
 bool event_create_ext (event_id_e e, event_source_e s, event_channel_e ch, rtc_t *event_time);

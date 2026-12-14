@@ -28,6 +28,8 @@ LOG_DEF("POWER");
 
 static bool _init_needed = true;
 
+static bool _suspended = false; // hibernation OFF period: no load switching
+
 static bool _charging = false;
 static bool _batt_connected = false;
 static bool _power_ok = false;
@@ -38,6 +40,9 @@ static os_timer_t bat_connect_tm = 0;
 
 static void _charging_on(void)
 {
+    if (_suspended)
+        return; // charging stays off during the hibernation OFF period
+
     if (switch_get(SWITCH_ID_BATTERY_MODE) == SWITCH_BATTERY_MODE_PRIMARY)
         return; // primary cell must never be charged
 
@@ -118,6 +123,9 @@ static void _batt_test(void)
     os_timer_t now = os_timer_get();
     u32 voltage;
     u32 voltage_ref;
+
+    if (_suspended)
+        return; // no test load during the hibernation OFF period
 
     if (! _power_ok)
     {
@@ -350,12 +358,14 @@ bool power_bat_connected(void)
 
 void power_suspend(void)
 {
+    _suspended = true;
     HW_PWR_BAT_CHARGE_OFF;
     HW_PWR_BAT_TEST_OFF;
 }
 
 void power_resume(void)
 {
+    _suspended = false;
     if (_charging)
         HW_PWR_BAT_CHARGE_ON;
 }
