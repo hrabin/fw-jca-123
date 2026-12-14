@@ -22,12 +22,14 @@ LOG_DEF("HIB");
 #define _BKP_MAGIC  0x48494245UL      // "HIBE"
 
 #define _REPLY_GRACE      (10 * OS_TIMER_SECOND) // reply must leave first
+#define _TEST_REPLY_GRACE (100 * OS_TIMER_MS)    // let the DBG=70 reply drain
 #define _MODEM_OFF_RETRY  (1 * OS_TIMER_SECOND)  // retry period of the modem off
 
 static bool _active = false;   // hibernate cycle running
 static bool _rq = false;       // entry requested, waiting for the reply
 static bool _rq_own = false;   // request was made by the last command
-static bool _entering = false; // OFF entry in progress from DBG=70
+static bool _test_rq = false;  // DBG=70 immediate OFF request
+static os_timer_t _test_rq_time = 0;
 
 static u16 _off_min = HIBERNATE_OFF_DEF; // sleep period
 static u16 _on_min  = HIBERNATE_ON_DEF;  // awake period
@@ -248,10 +250,19 @@ void hibernate_task(void)
 {
     os_timer_t now = os_timer_get();
 
-    if (_entering)
-        return; // DBG=70 entry is doing the power down
+    if (_test_rq)
+    {
+        if (now < _test_rq_time + _TEST_REPLY_GRACE)
+            return; // let the command reply leave first
 
-    if (_rq)
+        _test_rq = false;
+        _rq = false;
+        _active = true;
+        _state_save(true);
+        _on_deadline = now; // no ON period: enter OFF now
+        LOG_WARNING("test OFF for %d min", _off_min);
+    }
+    else if (_rq)
     {
         if (now < _rq_time + _REPLY_GRACE)
             return; // let the command reply go out first
@@ -296,32 +307,9 @@ void hibernate_task(void)
 }
 
 void hibernate_enter_now(void)
-{   // test entry: same power-down as hibernate_task(), without the reply
-    // grace and the ON period
-    LOG_WARNING("test OFF for %d min", _off_min);
-
-    _entering = true;
-    _rq = false;
-    _active = true;
-    _state_save(true);
-    // keep hibernate_task() out of the OFF path while the modem powers down
-    _on_deadline = os_timer_get() + _on_min * 60 * OS_TIMER_SECOND;
-
-    if (! _modem_off())
-    {
-        LOG_ERROR("LPM test: modem stayed on");
-        _entering = false;
-        _end();
-        return;
-    }
-
-    if (! _wakeup_arm())
-    {
-        _entering = false;
-        _end();
-        return;
-    }
-
-    _off_period();
-    _entering = false;
+{   // test entry: request an immediate OFF period. The OFF entry runs in
+    // hibernate_task() (the comm task), the command handler only returns.
+    _test_rq = true;
+    _test_rq_time = os_timer_get();
+    LOG_WARNING("test OFF requested, %d min", _off_min);
 }

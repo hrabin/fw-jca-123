@@ -69,20 +69,62 @@ static void _hw_on(void)
     HW_MODEM_PWRKEY_HI;
 }
 
+// A module that is already powered off (or not present) does not answer AT.
+// Waiting MODEM_TIMEOUT_M twice for it kept DBG=70 and the hibernate entry
+// blocked for tens of seconds and could trip the task watchdog, so the
+// power-off path uses shorter timeouts and distinguishes "alive but refused"
+// from "not running at all".
+#define _QPOWD_TIMEOUT  (3 * OS_TIMER_SECOND)
+#define _ALIVE_TIMEOUT  (2 * OS_TIMER_SECOND)
+
+static bool _at_cmd_wait(modem_t *m, const ascii *cmd, u32 timeout)
+{
+    u32 response;
+
+    modem_at_cmd_nolock(m, cmd);
+    response = modem_at_response(m, NULL, AT_ST_OK | AT_ST_ERROR, timeout);
+    return ((response & AT_ST_OK) != 0);
+}
+
 static bool _power_off_wake(void)
 {   // Power the modem down. It is asleep most of the time (DTR high, see
     // _hw_sleep()), and a sleeping module ignores RX data, so the AT lock is
     // used on purpose: it drives DTR low and waits before the command goes
     // out. With nolock the QPOWD was simply lost and the module stayed on.
     const ascii *at_off = "AT+QPOWD=1";
+    bool alive;
 
-    if (modem_at_ok_cmd(&_ms.m, at_off))
+    if (modem_at_busy(&_ms.m))
+        return (false); // another AT transaction in progress, retry later
+
+    modem_at_lock(&_ms.m);
+
+    if (_at_cmd_wait(&_ms.m, at_off, _QPOWD_TIMEOUT))
+    {
+        modem_at_unlock(&_ms.m);
         return (true);
+    }
+
+    // no QPOWD reply: if a short AT probe is answered the module is alive
+    // and the power-down command was lost, otherwise it is not running (it
+    // was already off)
+    alive = _at_cmd_wait(&_ms.m, "AT", _ALIVE_TIMEOUT);
+    if (! alive)
+    {
+        LOG_WARNING("no AT reply, modem already off");
+        modem_at_unlock(&_ms.m);
+        return (true);
+    }
 
     LOG_WARNING("QPOWD no reply, retry");
-    OS_DELAY(1000);
+    if (_at_cmd_wait(&_ms.m, at_off, _QPOWD_TIMEOUT))
+    {
+        modem_at_unlock(&_ms.m);
+        return (true);
+    }
 
-    return (modem_at_ok_cmd(&_ms.m, at_off));
+    modem_at_unlock(&_ms.m);
+    return (false);
 }
 
 static void _hw_off(void)

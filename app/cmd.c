@@ -154,7 +154,7 @@ static bool _cmd_dbg(buf_t *result, const struct _cmd_t *cmd,  const char **ppte
     case 60: uart4_init(9600); break;
     case 61: uart4_init(115200); break;
 
-    case 70: // enter hibernate LPM immediately, the reply is not sent
+    case 70: // enter hibernate LPM immediately after the reply
         hibernate_enter_now();
         break;
 

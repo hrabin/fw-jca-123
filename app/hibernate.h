@@ -34,9 +34,9 @@ bool hibernate_init(void);
 void hibernate_task(void);
 bool hibernate_resume(void);   // true when the boot continues a hibernation
 
-// Test entry: enter the OFF period immediately, without the reply grace and
-// the ON period of a normal cycle. Uses the current periods and saves the
-// cycle state, so the wake-up reset resumes hibernate normally.
+// Test entry: request an immediate OFF period without the ON period of a
+// normal cycle. Uses the current periods and saves the cycle state; the
+// request is handled by hibernate_task().
 void hibernate_enter_now(void);
 
 // Request to enter hibernate mode after the current command reply is sent.
